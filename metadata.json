@@ -1,0 +1,6 @@
+{
+  "name": "MARVEL FIGHTERS · Duelo Arcano",
+  "description": "Juego de lucha 2D con modo Historia, 1P vs CPU, PvP local y online, optimizado para móvil.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
