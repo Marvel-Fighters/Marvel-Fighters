@@ -1,0 +1,170 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CHARACTER_CREATOR_PRICE,
+  STORY_CHAPTER_COIN_REWARD,
+  STORY_LEVEL_COIN_REWARD,
+  assignRoleByRoomAction,
+  canHostStartMatch,
+  canSelectCharacterSlot,
+  computeStoryCoinReward,
+  interpolateRemotePosition,
+  purchaseShopItem,
+  resetLobbyAfterMatch,
+  shouldAcceptSequencedPacket,
+  shouldResetReadyOnCharacterChange,
+  validateCustomCharacter,
+} from './mfOnlineAndShop';
+
+test('assignRoleByRoomAction binds creator to P1 and joiner to P2', () => {
+  assert.equal(assignRoleByRoomAction('create'), 'p1');
+  assert.equal(assignRoleByRoomAction('join'), 'p2');
+});
+
+test('canSelectCharacterSlot strictly locks rival selection during online matches', () => {
+  assert.equal(canSelectCharacterSlot(true, 'p1', 1), true);
+  assert.equal(canSelectCharacterSlot(true, 'p1', 2), false);
+  assert.equal(canSelectCharacterSlot(true, 'p2', 2), true);
+  assert.equal(canSelectCharacterSlot(true, 'p2', 1), false);
+  assert.equal(canSelectCharacterSlot(false, null, 1), true);
+  assert.equal(canSelectCharacterSlot(false, null, 2), true);
+});
+
+test('changing character resets ready state in online rooms', () => {
+  assert.equal(shouldResetReadyOnCharacterChange(true, true, 'thor', 'ironman'), true);
+  assert.equal(shouldResetReadyOnCharacterChange(true, true, 'thor', 'thor'), false);
+  assert.equal(shouldResetReadyOnCharacterChange(true, false, 'thor', 'ironman'), false);
+  assert.equal(shouldResetReadyOnCharacterChange(false, true, 'thor', 'ironman'), false);
+});
+
+test('shouldAcceptSequencedPacket drops old packets and packets from previous matches', () => {
+  assert.equal(shouldAcceptSequencedPacket(2, 10, 1, 99), false);
+  assert.equal(shouldAcceptSequencedPacket(2, 10, 2, 10), false);
+  assert.equal(shouldAcceptSequencedPacket(2, 10, 2, 9), false);
+  assert.equal(shouldAcceptSequencedPacket(2, 10, 2, 11), true);
+});
+
+test('interpolateRemotePosition smoothly blends normal drift and snaps teleports', () => {
+  const smooth = interpolateRemotePosition({
+    currentX: 200,
+    currentY: 500,
+    targetX: 240,
+    targetY: 500,
+    vx: 2,
+    vy: 0,
+    dtSec: 0.016,
+    ageMs: 25,
+  });
+  assert.equal(smooth.snapped, false);
+  assert.ok(smooth.x > 200 && smooth.x < 245);
+
+  const snap = interpolateRemotePosition({
+    currentX: 200,
+    currentY: 500,
+    targetX: 600,
+    targetY: 500,
+    vx: 0,
+    vy: 0,
+    dtSec: 0.016,
+    ageMs: 10,
+  });
+  assert.equal(snap.snapped, true);
+  assert.equal(snap.x, 600);
+});
+
+test('canHostStartMatch and resetLobbyAfterMatch allow consecutive online matches', () => {
+  const lobby = {
+    roomCode: 'ABC123',
+    role: 'p1' as const,
+    connected: true,
+    inMatch: false,
+    matchId: 1,
+    p1Char: 'thor',
+    p2Char: 'ironman',
+    p1Ready: true,
+    p2Ready: true,
+    stage: 'avengers_tower',
+  };
+  assert.equal(canHostStartMatch(lobby), true);
+  assert.equal(canHostStartMatch({ ...lobby, role: 'p2' }), false);
+  assert.equal(canHostStartMatch({ ...lobby, inMatch: true }), false);
+  assert.equal(canHostStartMatch({ ...lobby, p2Ready: false }), false);
+
+  const afterMatch = resetLobbyAfterMatch({ ...lobby, inMatch: true });
+  assert.equal(afterMatch.inMatch, false);
+  assert.equal(afterMatch.p1Ready, false);
+  assert.equal(afterMatch.p2Ready, false);
+  assert.equal(canHostStartMatch(afterMatch), false);
+  assert.equal(canHostStartMatch({ ...afterMatch, p1Ready: true, p2Ready: true }), true);
+});
+
+test('computeStoryCoinReward awards 100 per level and +500 bonus per chapter', () => {
+  assert.equal(STORY_LEVEL_COIN_REWARD, 100);
+  assert.equal(STORY_CHAPTER_COIN_REWARD, 500);
+  assert.deepEqual(computeStoryCoinReward({ wonLevel: false, clearedChapter: false }), {
+    levelCoins: 0,
+    chapterCoins: 0,
+    totalCoins: 0,
+  });
+  assert.deepEqual(computeStoryCoinReward({ wonLevel: true, clearedChapter: false }), {
+    levelCoins: 100,
+    chapterCoins: 0,
+    totalCoins: 100,
+  });
+  assert.deepEqual(computeStoryCoinReward({ wonLevel: true, clearedChapter: true }), {
+    levelCoins: 100,
+    chapterCoins: 500,
+    totalCoins: 600,
+  });
+});
+
+test('purchaseShopItem validates coins, duplicate purchases, and 10k creator price', () => {
+  const creator = {
+    id: 'char_creator',
+    category: 'creator' as const,
+    name: 'Creador de Personajes',
+    description: 'Crea luchadores propios',
+    price: CHARACTER_CREATOR_PRICE,
+  };
+  assert.equal(CHARACTER_CREATOR_PRICE, 10000);
+  assert.equal(purchaseShopItem({ coins: 9999, ownedItems: [], item: creator }).reason, 'insufficient_coins');
+
+  const bought = purchaseShopItem({ coins: 10500, ownedItems: [], item: creator });
+  assert.equal(bought.ok, true);
+  assert.equal(bought.coins, 500);
+  assert.deepEqual(bought.ownedItems, ['char_creator']);
+
+  const dup = purchaseShopItem({ coins: 20000, ownedItems: bought.ownedItems, item: creator });
+  assert.equal(dup.ok, false);
+  assert.equal(dup.reason, 'already_owned');
+});
+
+test('validateCustomCharacter enforces creator unlock, name length, and balanced stat budget', () => {
+  assert.equal(validateCustomCharacter({ name: 'Nova' }, false).ok, false);
+  assert.equal(validateCustomCharacter({ name: 'X' }, true).ok, false);
+
+  const created = validateCustomCharacter(
+    {
+      name: 'nova roja',
+      baseChar: 'ironman',
+      primaryColor: '#dc2626',
+      secondaryColor: '#facc15',
+      energyColor: '#38bdf8',
+      aura: 'cosmic',
+      maskStyle: 'visor',
+      hasCape: true,
+      hpBonus: 6,
+      atkBonus: 8,
+      speedBonus: 5,
+    },
+    true
+  );
+  assert.equal(created.ok, true);
+  assert.equal(created.character?.name, 'NOVA ROJA');
+  assert.equal(
+    (created.character?.hpBonus || 0) +
+      (created.character?.atkBonus || 0) +
+      (created.character?.speedBonus || 0),
+    10
+  );
+});
