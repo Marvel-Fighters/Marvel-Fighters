@@ -1,22 +1,29 @@
 {
-  "version": "1.0.2",
+  "version": "1.0.3",
   "channel": "stable",
-  "releasedAt": "2026-12-26",
+  "releasedAt": "2026-12-27",
   "manifestUrl": "./manifest-files.json",
   "updateSource": {
     "mode": "remote",
     "configured": true,
-    "url": "https://marvel-fighters.github.io/marvel-fighters-updates"
+    "url": "https://marvel-fighters.github.io/Marvel-Fighters/release"
   },
   "notes": [
-    "Nueva Tienda por categorías: Aspectos (auras), Personalización del Menú Principal, Skins, Escenarios y Creador de Personajes (10,000 monedas) al final",
-    "Recompensas del Modo Historia: +100 monedas por nivel ganado y +500 monedas extra por completar un capítulo",
-    "Modo Online corregido: sincronización híbrida en tiempo real con interpolación, roles estrictos J1/J2, auto-cierre del modal al conectar, barra READY única y revanchas consecutivas sin cuelgues",
-    "Nuevos escenarios urbanos post-batalla (Nueva York, Distrito Neón y Sokovia) con parallax, humo, rayos volumétricos, reflectores, cenizas y zoom en golpes fuertes",
-    "Compatible con actualizaciones directas desde GitHub Pages incluso abriendo index.html con doble clic (file://) sin Node.js",
-    "Conserva favicon/iconos oficiales PNG y selector limpio sin texto secundario debajo de los nombres"
+    "Actualización de prueba v1.0.3 para verificar el sistema de actualización automática desde GitHub Pages",
+    "Nuevo aviso automático «¿Quieres actualizar?» con botones «Más tarde» y «Actualizar Ahora»",
+    "Corrección del enlace de actualizaciones hacia marvel-fighters.github.io/Marvel-Fighters/release",
+    "Arreglo de la caché temporal del Service Worker para aplicar actualizaciones en un solo clic"
   ],
   "changelog": [
+    {
+      "version": "1.0.3",
+      "notes": [
+        "Actualización de prueba v1.0.3 para verificar el sistema de actualización automática desde GitHub Pages",
+        "Nuevo aviso automático «¿Quieres actualizar?» con botones «Más tarde» y «Actualizar Ahora»",
+        "Corrección del enlace de actualizaciones hacia marvel-fighters.github.io/Marvel-Fighters/release",
+        "Arreglo de la caché temporal del Service Worker para aplicar actualizaciones en un solo clic"
+      ]
+    },
     {
       "version": "1.0.2",
       "notes": [

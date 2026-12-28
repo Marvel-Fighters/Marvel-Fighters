@@ -122,7 +122,7 @@ export function resolveUpdateSource(params: {
   };
 }
 
-export const DEFAULT_REMOTE_UPDATE_SOURCE = 'https://marvel-fighters.github.io/marvel-fighters-updates';
+export const DEFAULT_REMOTE_UPDATE_SOURCE = 'https://marvel-fighters.github.io/Marvel-Fighters/release';
 
 export function canUseCacheApiForStaging(isStandalone: boolean, hasCaches: boolean): boolean {
   return !isStandalone && hasCaches;

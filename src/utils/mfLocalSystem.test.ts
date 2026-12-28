@@ -164,9 +164,9 @@ test('shouldRotateBackup prevents identical or corrupted saves from overwriting 
 test('standalone file:// mode resolves embedded GitHub Pages source, skips Cache API, and allows auto-check', () => {
   const src = resolveUpdateSource({ datasetUrl: DEFAULT_REMOTE_UPDATE_SOURCE });
   assert.equal(src.mode, 'remote');
-  assert.equal(src.baseUrl, 'https://marvel-fighters.github.io/marvel-fighters-updates');
-  assert.equal(src.versionUrl, 'https://marvel-fighters.github.io/marvel-fighters-updates/version.json');
-  assert.equal(src.manifestUrl, 'https://marvel-fighters.github.io/marvel-fighters-updates/manifest-files.json');
+  assert.equal(src.baseUrl, 'https://marvel-fighters.github.io/Marvel-Fighters/release');
+  assert.equal(src.versionUrl, 'https://marvel-fighters.github.io/Marvel-Fighters/release/version.json');
+  assert.equal(src.manifestUrl, 'https://marvel-fighters.github.io/Marvel-Fighters/release/manifest-files.json');
 
   assert.equal(canUseCacheApiForStaging(true, true), false);
   assert.equal(canUseCacheApiForStaging(false, true), true);

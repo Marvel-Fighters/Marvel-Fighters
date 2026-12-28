@@ -1,13 +1,13 @@
 {
-  "version": "1.0.2",
+  "version": "1.0.3",
   "channel": "stable",
-  "releasedAt": "2026-12-26",
-  "totalBytes": 2066686,
+  "releasedAt": "2026-12-27",
+  "totalBytes": 2070292,
   "files": [
     {
       "path": "./",
-      "size": 1395316,
-      "hash": "903f1416d2b37a91c17c98d2dd03bb59688f855228c776b8aacd3a337d613199",
+      "size": 1398922,
+      "hash": "cd7529b32998901318ecf927a0b81ccb26ccd1b70f3445634027eac3ed679552",
       "required": true
     },
     {
@@ -55,7 +55,7 @@
     {
       "path": "./sw.js",
       "size": 14882,
-      "hash": "547ba8df3ffa2bf5e5727f6416cb7bd835cdffa80cbf9a81464bc040cc6f79bc",
+      "hash": "0d908f273c63b8034c5e65f04e082d7032773856b471f89432d51450f9faadca",
       "required": true
     }
   ]
