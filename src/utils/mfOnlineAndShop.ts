@@ -71,6 +71,7 @@ export const REDEEM_CODES: Readonly<Record<string, number>> = {
   FIRSTCODE: 1000,
   DOOMSDAY: 2000,
   'INFINITY WAR': 1500,
+  ENDGAME: 1750,
 };
 
 export function assignRoleByRoomAction(action: 'create' | 'join'): OnlineRole {
