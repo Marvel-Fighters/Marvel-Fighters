@@ -65,7 +65,13 @@ export interface CustomCharacter {
 
 export const STORY_LEVEL_COIN_REWARD = 100;
 export const STORY_CHAPTER_COIN_REWARD = 500;
-export const CHARACTER_CREATOR_PRICE = 10000;
+export const CHARACTER_CREATOR_PRICE = 20000;
+
+export const REDEEM_CODES: Readonly<Record<string, number>> = {
+  FIRSTCODE: 1000,
+  DOOMSDAY: 2000,
+  'INFINITY WAR': 1500,
+};
 
 export function assignRoleByRoomAction(action: 'create' | 'join'): OnlineRole {
   return action === 'create' ? 'p1' : 'p2';
@@ -186,7 +192,7 @@ export function validateCustomCharacter(
   hasCreatorAccess: boolean
 ): { ok: boolean; error?: string; character?: CustomCharacter } {
   if (!hasCreatorAccess) {
-    return { ok: false, error: 'Desbloquea el Creador de Personajes en la tienda (10,000 monedas).' };
+    return { ok: false, error: 'Unlock Character Creator in the Shop (20,000 coins).' };
   }
   const name = String(input.name || '').trim().toUpperCase().slice(0, 18);
   if (name.length < 2) {
@@ -223,5 +229,51 @@ export function validateCustomCharacter(
       atkBonus,
       speedBonus,
     },
+  };
+}
+
+export function normalizeRedeemCode(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, ' ');
+}
+
+export function redeemPromoCode(params: {
+  rawCode: string;
+  coins: number;
+  redeemedCodes: string[];
+}): {
+  ok: boolean;
+  reason?: 'empty' | 'invalid' | 'already_redeemed';
+  code?: string;
+  reward?: number;
+  coins: number;
+  redeemedCodes: string[];
+} {
+  const code = normalizeRedeemCode(params.rawCode);
+  const currentCoins = Math.max(0, Math.floor(Number(params.coins) || 0));
+  const used = Array.isArray(params.redeemedCodes)
+    ? params.redeemedCodes.map(normalizeRedeemCode)
+    : [];
+
+  if (!code) {
+    return { ok: false, reason: 'empty', coins: currentCoins, redeemedCodes: used };
+  }
+  const reward = Object.prototype.hasOwnProperty.call(REDEEM_CODES, code)
+    ? REDEEM_CODES[code]
+    : 0;
+  if (!reward) {
+    return { ok: false, reason: 'invalid', code, coins: currentCoins, redeemedCodes: used };
+  }
+  if (used.includes(code)) {
+    return { ok: false, reason: 'already_redeemed', code, coins: currentCoins, redeemedCodes: used };
+  }
+  return {
+    ok: true,
+    code,
+    reward,
+    coins: currentCoins + reward,
+    redeemedCodes: [...used, code],
   };
 }

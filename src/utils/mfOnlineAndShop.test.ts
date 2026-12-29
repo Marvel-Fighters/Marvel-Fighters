@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CHARACTER_CREATOR_PRICE,
+  REDEEM_CODES,
   STORY_CHAPTER_COIN_REWARD,
   STORY_LEVEL_COIN_REWARD,
   assignRoleByRoomAction,
@@ -9,7 +10,9 @@ import {
   canSelectCharacterSlot,
   computeStoryCoinReward,
   interpolateRemotePosition,
+  normalizeRedeemCode,
   purchaseShopItem,
+  redeemPromoCode,
   resetLobbyAfterMatch,
   shouldAcceptSequencedPacket,
   shouldResetReadyOnCharacterChange,
@@ -118,23 +121,23 @@ test('computeStoryCoinReward awards 100 per level and +500 bonus per chapter', (
   });
 });
 
-test('purchaseShopItem validates coins, duplicate purchases, and 10k creator price', () => {
+test('purchaseShopItem validates coins, duplicate purchases, and 20k creator price', () => {
   const creator = {
     id: 'char_creator',
     category: 'creator' as const,
-    name: 'Creador de Personajes',
-    description: 'Crea luchadores propios',
+    name: 'Character Creator',
+    description: 'Create custom fighters',
     price: CHARACTER_CREATOR_PRICE,
   };
-  assert.equal(CHARACTER_CREATOR_PRICE, 10000);
-  assert.equal(purchaseShopItem({ coins: 9999, ownedItems: [], item: creator }).reason, 'insufficient_coins');
+  assert.equal(CHARACTER_CREATOR_PRICE, 20000);
+  assert.equal(purchaseShopItem({ coins: 19999, ownedItems: [], item: creator }).reason, 'insufficient_coins');
 
-  const bought = purchaseShopItem({ coins: 10500, ownedItems: [], item: creator });
+  const bought = purchaseShopItem({ coins: 20500, ownedItems: [], item: creator });
   assert.equal(bought.ok, true);
   assert.equal(bought.coins, 500);
   assert.deepEqual(bought.ownedItems, ['char_creator']);
 
-  const dup = purchaseShopItem({ coins: 20000, ownedItems: bought.ownedItems, item: creator });
+  const dup = purchaseShopItem({ coins: 30000, ownedItems: bought.ownedItems, item: creator });
   assert.equal(dup.ok, false);
   assert.equal(dup.reason, 'already_owned');
 });
@@ -167,4 +170,39 @@ test('validateCustomCharacter enforces creator unlock, name length, and balanced
       (created.character?.speedBonus || 0),
     10
   );
+});
+
+test('redeemPromoCode awards FIRSTCODE (1k), DOOMSDAY (2k), INFINITY WAR (1.5k) once each', () => {
+  assert.equal(REDEEM_CODES.FIRSTCODE, 1000);
+  assert.equal(REDEEM_CODES.DOOMSDAY, 2000);
+  assert.equal(REDEEM_CODES['INFINITY WAR'], 1500);
+  assert.equal(normalizeRedeemCode('  infinity   war '), 'INFINITY WAR');
+
+  const empty = redeemPromoCode({ rawCode: '   ', coins: 0, redeemedCodes: [] });
+  assert.equal(empty.ok, false);
+  assert.equal(empty.reason, 'empty');
+
+  const invalid = redeemPromoCode({ rawCode: 'NOTACODE', coins: 0, redeemedCodes: [] });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.reason, 'invalid');
+
+  const r1 = redeemPromoCode({ rawCode: 'firstcode', coins: 200, redeemedCodes: [] });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.reward, 1000);
+  assert.equal(r1.coins, 1200);
+
+  const dup = redeemPromoCode({ rawCode: 'FIRSTCODE', coins: r1.coins, redeemedCodes: r1.redeemedCodes });
+  assert.equal(dup.ok, false);
+  assert.equal(dup.reason, 'already_redeemed');
+
+  const r2 = redeemPromoCode({ rawCode: 'Doomsday', coins: r1.coins, redeemedCodes: r1.redeemedCodes });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.reward, 2000);
+  assert.equal(r2.coins, 3200);
+
+  const r3 = redeemPromoCode({ rawCode: '  infinity   war ', coins: r2.coins, redeemedCodes: r2.redeemedCodes });
+  assert.equal(r3.ok, true);
+  assert.equal(r3.reward, 1500);
+  assert.equal(r3.coins, 4700);
+  assert.deepEqual(r3.redeemedCodes, ['FIRSTCODE', 'DOOMSDAY', 'INFINITY WAR']);
 });
