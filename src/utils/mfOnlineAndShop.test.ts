@@ -172,11 +172,13 @@ test('validateCustomCharacter enforces creator unlock, name length, and balanced
   );
 });
 
-test('redeemPromoCode awards FIRSTCODE (1k), DOOMSDAY (2k), INFINITY WAR (1.5k), ENDGAME (1.75k) once each', () => {
+test('redeemPromoCode awards FIRSTCODE (1k), DOOMSDAY (2k), INFINITY WAR (1.5k), ENDGAME (1.75k), FREECOINS (500), REVAMPEDANIMS (1k) once each', () => {
   assert.equal(REDEEM_CODES.FIRSTCODE, 1000);
   assert.equal(REDEEM_CODES.DOOMSDAY, 2000);
   assert.equal(REDEEM_CODES['INFINITY WAR'], 1500);
   assert.equal(REDEEM_CODES.ENDGAME, 1750);
+  assert.equal(REDEEM_CODES.FREECOINS, 500);
+  assert.equal(REDEEM_CODES.REVAMPEDANIMS, 1000);
   assert.equal(normalizeRedeemCode('  infinity   war '), 'INFINITY WAR');
 
   const empty = redeemPromoCode({ rawCode: '   ', coins: 0, redeemedCodes: [] });
@@ -215,5 +217,19 @@ test('redeemPromoCode awards FIRSTCODE (1k), DOOMSDAY (2k), INFINITY WAR (1.5k),
   assert.equal(dup4.ok, false);
   assert.equal(dup4.reason, 'already_redeemed');
 
-  assert.deepEqual(r4.redeemedCodes, ['FIRSTCODE', 'DOOMSDAY', 'INFINITY WAR', 'ENDGAME']);
+  const r5 = redeemPromoCode({ rawCode: 'freecoins', coins: r4.coins, redeemedCodes: r4.redeemedCodes });
+  assert.equal(r5.ok, true);
+  assert.equal(r5.reward, 500);
+  assert.equal(r5.coins, 6950);
+
+  const r6 = redeemPromoCode({ rawCode: 'REVAMPEDANIMS', coins: r5.coins, redeemedCodes: r5.redeemedCodes });
+  assert.equal(r6.ok, true);
+  assert.equal(r6.reward, 1000);
+  assert.equal(r6.coins, 7950);
+
+  const dup6 = redeemPromoCode({ rawCode: 'revampedanims', coins: r6.coins, redeemedCodes: r6.redeemedCodes });
+  assert.equal(dup6.ok, false);
+  assert.equal(dup6.reason, 'already_redeemed');
+
+  assert.deepEqual(r6.redeemedCodes, ['FIRSTCODE', 'DOOMSDAY', 'INFINITY WAR', 'ENDGAME', 'FREECOINS', 'REVAMPEDANIMS']);
 });

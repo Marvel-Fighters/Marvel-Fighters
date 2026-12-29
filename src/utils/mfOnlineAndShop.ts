@@ -72,6 +72,8 @@ export const REDEEM_CODES: Readonly<Record<string, number>> = {
   DOOMSDAY: 2000,
   'INFINITY WAR': 1500,
   ENDGAME: 1750,
+  FREECOINS: 500,
+  REVAMPEDANIMS: 1000,
 };
 
 export function assignRoleByRoomAction(action: 'create' | 'join'): OnlineRole {
