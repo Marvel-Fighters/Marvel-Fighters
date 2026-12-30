@@ -20,3 +20,11 @@
 10. **ID Poisoning**: Caller creates `/player_accounts/` + `"a".repeat(200)` or ID with special characters.
 11. **Value Poisoning on Update**: Even an admin calls `update` on `/player_accounts/hero` with `coins: "infinite"` or negative `coins: -5`.
 12. **Client Timestamp Tampering / Immutable Field Drift**: Create with past `createdAt` timestamp, or update changing `nameKey` or skipping `grantSeq` increment.
+
+## 3. Global PvP Matchmaking Queue (`/matchmaking_queue/{ticketId}`)
+- Stores transient pairing tickets (`ticketId`, `mode`, `status`, `roomCode`, `stage`, `hostName`, `hostChars`, `guestName`, `guestChars`, `p1Relay`, `p2Relay`, `createdAt`, `updatedAt`). No PII/emails.
+- `list` is restricted to `status == 'waiting' && mode in ['1v1', '2v2']`.
+- `create` forces `status == 'waiting'`, empty `guestName`/`guestChars`, `p1Relay == 0`, `p2Relay == 0`, and `request.time` timestamps.
+- `update` allows only: (a) admin, (b) atomic pairing `waiting -> matched` preserving host fields, (c) relay swap `matched -> matched` modifying only `p1Relay`/`p2Relay`/`updatedAt`, or (d) terminal `closed` transition.
+- `delete` is admin-only.
+

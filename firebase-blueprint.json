@@ -77,6 +77,96 @@
         }
       },
       "required": ["uid", "createdAt"]
+    },
+    "MatchmakingTicket": {
+      "title": "MatchmakingTicket",
+      "description": "Serverless global PvP matchmaking ticket (1v1 or experimental 2v2 relay) pairing two waiting players with a shared PeerJS room code.",
+      "type": "object",
+      "properties": {
+        "ticketId": {
+          "type": "string",
+          "description": "Ticket document ID.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "description": "Queue mode.",
+          "enum": ["1v1", "2v2"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Lifecycle status of the ticket.",
+          "enum": ["waiting", "matched", "closed"]
+        },
+        "roomCode": {
+          "type": "string",
+          "description": "Shared PeerJS room code for matched players.",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "stage": {
+          "type": "string",
+          "description": "Selected arena stage key.",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Host player display name.",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "hostChars": {
+          "type": "array",
+          "description": "Host team fighter keys (1 for 1v1, 2 for 2v2 relay)."
+        },
+        "guestName": {
+          "type": "string",
+          "description": "Matched guest player display name.",
+          "maxLength": 24
+        },
+        "guestChars": {
+          "type": "array",
+          "description": "Guest team fighter keys (0 while waiting, 1 or 2 when matched)."
+        },
+        "p1Relay": {
+          "type": "integer",
+          "description": "Relay swap flag for player 1 (0 initial, 1 swapped to 2nd fighter)."
+        },
+        "p2Relay": {
+          "type": "integer",
+          "description": "Relay swap flag for player 2 (0 initial, 1 swapped to 2nd fighter)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the ticket was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last ticket update."
+        }
+      },
+      "required": [
+        "ticketId",
+        "mode",
+        "status",
+        "roomCode",
+        "stage",
+        "hostName",
+        "hostChars",
+        "guestName",
+        "guestChars",
+        "p1Relay",
+        "p2Relay",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -87,6 +177,10 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Trusted administrator marker collection (managed out-of-band)."
+    },
+    "/matchmaking_queue/{ticketId}": {
+      "schema": { "$ref": "#/entities/MatchmakingTicket" },
+      "description": "Serverless global PvP matchmaking queue pairing random players for 1v1 and experimental 2v2 relay matches."
     }
   }
 }

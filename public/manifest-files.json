@@ -2,12 +2,12 @@
   "version": "1.0.3",
   "channel": "stable",
   "releasedAt": "2026-12-27",
-  "totalBytes": 2421129,
+  "totalBytes": 2720147,
   "files": [
     {
       "path": "./",
-      "size": 1749115,
-      "hash": "4166b364ce16bd9117727f423effdcdf4811932b6fe5e5746705575c404bc614",
+      "size": 2048133,
+      "hash": "c85ab8db2d6b45d3f7368727c32394b29f43b9a5007eb269df02678c315d4c2c",
       "required": true
     },
     {

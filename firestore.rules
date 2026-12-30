@@ -109,5 +109,93 @@ service cloud.firestore {
         ]);
       allow delete: if isValidNameKey(nameKey) && isAdmin();
     }
+
+    function isValidMatchTicket(data) {
+      return data.keys().hasAll([
+          'ticketId', 'mode', 'status', 'roomCode', 'stage',
+          'hostName', 'hostChars', 'guestName', 'guestChars',
+          'p1Relay', 'p2Relay', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ticketId', 'mode', 'status', 'roomCode', 'stage',
+          'hostName', 'hostChars', 'guestName', 'guestChars',
+          'p1Relay', 'p2Relay', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ticketId) &&
+        data.ticketId.size() >= 4 &&
+        data.ticketId.size() <= 64 &&
+        data.mode is string && data.mode in ['1v1', '2v2'] &&
+        data.status is string && data.status in ['waiting', 'matched', 'closed'] &&
+        data.roomCode is string && data.roomCode.size() >= 4 && data.roomCode.size() <= 12 &&
+        data.roomCode.matches('^[A-Z0-9]+$') &&
+        data.stage is string && data.stage.size() >= 2 && data.stage.size() <= 40 &&
+        data.stage.matches('^[a-z0-9_]+$') &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 24 &&
+        data.hostChars is list && data.hostChars.size() >= 1 && data.hostChars.size() <= 2 &&
+        data.hostChars[0] is string && data.hostChars[0].size() >= 1 && data.hostChars[0].size() <= 36 &&
+        data.guestName is string && data.guestName.size() <= 24 &&
+        data.guestChars is list && data.guestChars.size() <= 2 &&
+        (data.guestChars.size() == 0 || (data.guestChars[0] is string && data.guestChars[0].size() >= 1 && data.guestChars[0].size() <= 36)) &&
+        data.p1Relay is int && data.p1Relay >= 0 && data.p1Relay <= 1 &&
+        data.p2Relay is int && data.p2Relay >= 0 && data.p2Relay <= 1 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Serverless global PvP matchmaking queue (1v1 & experimental 2v2 relay)
+    match /matchmaking_queue/{ticketId} {
+      allow get: if isValidId(ticketId);
+      allow list: if resource.data.status == 'waiting' && resource.data.mode in ['1v1', '2v2'];
+      allow create: if isValidId(ticketId) &&
+        isValidMatchTicket(incoming()) &&
+        incoming().ticketId == ticketId &&
+        incoming().status == 'waiting' &&
+        incoming().guestName == '' &&
+        incoming().guestChars.size() == 0 &&
+        incoming().p1Relay == 0 &&
+        incoming().p2Relay == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidMatchTicket(incoming()) &&
+        isValidId(ticketId) &&
+        (
+          isAdmin() ||
+          // Action: Pair waiting ticket with a matching guest
+          (
+            existing().status == 'waiting' &&
+            incoming().status == 'matched' &&
+            incoming().ticketId == existing().ticketId &&
+            incoming().mode == existing().mode &&
+            incoming().roomCode == existing().roomCode &&
+            incoming().stage == existing().stage &&
+            incoming().hostName == existing().hostName &&
+            incoming().hostChars == existing().hostChars &&
+            incoming().guestName.size() >= 1 &&
+            incoming().guestChars.size() >= 1 &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'guestName', 'guestChars', 'updatedAt'])
+          ) ||
+          // Action: Sync 2v2 relay swap
+          (
+            existing().status == 'matched' &&
+            incoming().status == 'matched' &&
+            incoming().ticketId == existing().ticketId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['p1Relay', 'p2Relay', 'updatedAt'])
+          ) ||
+          // Action: Cancel waiting ticket or close completed match (terminal lock)
+          (
+            existing().status in ['waiting', 'matched'] &&
+            incoming().status == 'closed' &&
+            incoming().ticketId == existing().ticketId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(ticketId) && isAdmin();
+    }
   }
 }
