@@ -11,6 +11,7 @@ const releaseDir = path.join(rootDir, 'release');
 
 const staticFiles = [
   'manifest.webmanifest',
+  'firebase-applet-config.json',
   'favicon-32x32.png',
   'icon.svg',
   'apple-touch-icon.png',

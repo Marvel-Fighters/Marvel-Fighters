@@ -2,18 +2,24 @@
   "version": "1.0.3",
   "channel": "stable",
   "releasedAt": "2026-12-27",
-  "totalBytes": 2416971,
+  "totalBytes": 2418964,
   "files": [
     {
       "path": "./",
-      "size": 1745519,
-      "hash": "207bfd36f4fc51a66a7dd8d8e3efffb78331ca7c9e93b5bb7207327c7735e61b",
+      "size": 1746950,
+      "hash": "3aa66402f4d3bbe1a3fd8f896c0c89fbd062988a2e89405483393527a537806a",
       "required": true
     },
     {
       "path": "./manifest.webmanifest",
       "size": 993,
       "hash": "0d132ec9816db6947f3fb4c1d8dc3473110c84f18663b9b7f62e0dd37ee981e5",
+      "required": true
+    },
+    {
+      "path": "./firebase-applet-config.json",
+      "size": 562,
+      "hash": "189dddecd5973e2bf0dd2d410df3252320442b042a7483df470f1c5034a8dcef",
       "required": true
     },
     {

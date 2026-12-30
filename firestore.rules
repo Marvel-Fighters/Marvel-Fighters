@@ -1,0 +1,113 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidNameKey(id) {
+      return id is string && id.size() >= 2 && id.size() <= 24 && id.matches('^[a-z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'thiagotumbaco357@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidPlayerAccount(data) {
+      return data.keys().hasAll([
+          'name', 'nameKey', 'coins', 'grantSeq', 'lastGrantAmount', 'lastGrantMode', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'nameKey', 'coins', 'grantSeq', 'lastGrantAmount', 'lastGrantMode', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string &&
+        data.name.size() >= 2 &&
+        data.name.size() <= 24 &&
+        data.name.matches('^[^<>\\x00-\\x1F\\x7F]+$') &&
+        data.nameKey is string &&
+        isValidNameKey(data.nameKey) &&
+        data.coins is int &&
+        data.coins >= 0 &&
+        data.coins <= 999999999 &&
+        data.grantSeq is int &&
+        data.grantSeq >= 0 &&
+        data.grantSeq <= 10000000 &&
+        data.lastGrantAmount is int &&
+        data.lastGrantAmount >= -100000000 &&
+        data.lastGrantAmount <= 100000000 &&
+        data.lastGrantMode is string &&
+        data.lastGrantMode in ['none', 'add', 'set'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Connectivity check endpoint for startup testConnection()
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // Trusted administrator marker collection (managed out-of-band)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Name-only player accounts (no PII/email); unique name enforced by doc ID = nameKey
+    match /player_accounts/{nameKey} {
+      allow get: if isValidNameKey(nameKey);
+      allow list: if isAdmin();
+      allow create: if isValidNameKey(nameKey) &&
+        isValidPlayerAccount(incoming()) &&
+        incoming().nameKey == nameKey &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().coins <= 5000 &&
+            incoming().grantSeq == 0 &&
+            incoming().lastGrantAmount == 0 &&
+            incoming().lastGrantMode == 'none'
+          )
+        );
+      allow update: if isValidPlayerAccount(incoming()) &&
+        isValidNameKey(nameKey) &&
+        isAdmin() &&
+        incoming().nameKey == existing().nameKey &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().grantSeq == existing().grantSeq + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'coins', 'grantSeq', 'lastGrantAmount', 'lastGrantMode', 'updatedAt'
+        ]);
+      allow delete: if isValidNameKey(nameKey) && isAdmin();
+    }
+  }
+}

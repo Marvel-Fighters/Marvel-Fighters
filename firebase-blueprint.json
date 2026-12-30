@@ -1,0 +1,92 @@
+{
+  "entities": {
+    "PlayerAccount": {
+      "title": "PlayerAccount",
+      "description": "Name-only player account (no PII/email) keyed atomically by normalized lowercase nameKey to guarantee unique fighter names and receive admin coin grants.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Sanitized display name of the player.",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[^<>\\u0000-\\u001F\\u007F]+$"
+        },
+        "nameKey": {
+          "type": "string",
+          "description": "Normalized lowercase unique slug matching the document ID.",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "coins": {
+          "type": "integer",
+          "description": "Server-recorded balance from admin grants (initial self-created balance capped at 5000)."
+        },
+        "grantSeq": {
+          "type": "integer",
+          "description": "Monotonically increasing sequence counter incremented on every admin coin grant."
+        },
+        "lastGrantAmount": {
+          "type": "integer",
+          "description": "Amount applied by the latest admin coin grant."
+        },
+        "lastGrantMode": {
+          "type": "string",
+          "description": "Mode of the latest admin grant.",
+          "enum": ["none", "add", "set"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last account update."
+        }
+      },
+      "required": [
+        "name",
+        "nameKey",
+        "coins",
+        "grantSeq",
+        "lastGrantAmount",
+        "lastGrantMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Read-only marker document indicating a Firebase Auth UID has administrator privileges.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/player_accounts/{nameKey}": {
+      "schema": { "$ref": "#/entities/PlayerAccount" },
+      "description": "Name-only player accounts keyed by normalized unique lowercase nameKey."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator marker collection (managed out-of-band)."
+    }
+  }
+}

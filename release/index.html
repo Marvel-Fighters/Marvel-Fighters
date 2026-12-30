@@ -11177,11 +11177,29 @@ react/cjs/react-jsx-runtime.production.js:
   }
   var IS_PREVIEW = isPreviewHost();
   var ACC_KEY = IS_PREVIEW ? "mf_player_account_preview_v1" : "mf_player_account_v1";
-  var adminToken = ""; // Strictly in-memory (never persisted to storage)
+  var GRANT_SEQ_KEY = "mf_last_grant_seq_v1";
+  var BOOTSTRAP_ADMIN_EMAIL = "thiagotumbaco357@gmail.com";
+  var MAX_COINS = 999999999;
+  var MAX_GRANT_STEP = 100000000;
+  var MAX_SELF_INITIAL_COINS = 5000;
+  var FIREBASE_VER = "11.4.0";
+
+  var OperationType = {
+    CREATE: "create",
+    UPDATE: "update",
+    DELETE: "delete",
+    LIST: "list",
+    GET: "get",
+    WRITE: "write"
+  };
+
+  var fb = null; // { app, auth, db, provider, fns }
+  var fbInitPromise = null;
+  var authUser = null;
+  var isVerifiedAdmin = false;
   var adminInfActive = false;
   var account = null;
-  var lastSyncedCoins = null;
-  var lastSyncedAt = 0;
+  var accountUnsub = null;
   var lastToastTimer = null;
   var toastEl = null;
   var badgeEl = null;
@@ -11190,19 +11208,53 @@ react/cjs/react-jsx-runtime.production.js:
   var adminModalEl = null;
   var gateEl = null;
   var cachedAccounts = [];
-  var selectedAccountId = "";
+  var selectedNameKey = "";
 
+  function sanitizeName(raw){
+    return String(raw || "")
+      .replace(/[\u0000-\u001F\u007F<>]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 24);
+  }
+  function toNameKey(raw){
+    var s = sanitizeName(raw);
+    try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (_) {}
+    s = s.toLowerCase().replace(/[^a-z0-9_\-]+/g, "_").replace(/_+/g, "_").replace(/^[_\-]+|[_\-]+$/g, "");
+    return s.slice(0, 24);
+  }
+  function clampCoins(raw){
+    var n = Math.floor(Number(raw));
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(MAX_COINS, n));
+  }
   function loadLocalAccount(){
     try {
       var raw = localStorage.getItem(ACC_KEY);
       if (!raw) return null;
       var obj = JSON.parse(raw);
-      if (obj && typeof obj.name === "string" && obj.name.trim().length >= 2) return obj;
+      if (obj && typeof obj.name === "string" && obj.name.trim().length >= 2) {
+        if (!obj.nameKey) obj.nameKey = toNameKey(obj.name);
+        return obj;
+      }
     } catch (_) {}
     return null;
   }
   function saveLocalAccount(acc){
     try { localStorage.setItem(ACC_KEY, JSON.stringify(acc)); } catch (_) {}
+  }
+  function getAppliedGrantSeq(nameKey){
+    try {
+      var map = JSON.parse(localStorage.getItem(GRANT_SEQ_KEY) || "{}");
+      return Number(map[nameKey] || 0);
+    } catch (_) { return 0; }
+  }
+  function setAppliedGrantSeq(nameKey, seq){
+    try {
+      var map = JSON.parse(localStorage.getItem(GRANT_SEQ_KEY) || "{}");
+      map[nameKey] = Number(seq || 0);
+      localStorage.setItem(GRANT_SEQ_KEY, JSON.stringify(map));
+    } catch (_) {}
   }
   function getEngine(){ return window.__marvelDebug || null; }
   function getSettings(){
@@ -11222,10 +11274,10 @@ react/cjs/react-jsx-runtime.production.js:
     toastEl.textContent = msg;
     toastEl.classList.add("show");
     if (lastToastTimer) clearTimeout(lastToastTimer);
-    lastToastTimer = setTimeout(function(){ toastEl.classList.remove("show"); }, 3200);
+    lastToastTimer = setTimeout(function(){ toastEl.classList.remove("show"); }, 3400);
   }
   function setAdminInf(enabled){
-    adminInfActive = !!enabled && !!adminToken;
+    adminInfActive = !!enabled && isVerifiedAdmin;
     window.__MF_ADMIN_INF__ = adminInfActive;
     updateBadge();
     var eng = getEngine();
@@ -11234,135 +11286,201 @@ react/cjs/react-jsx-runtime.production.js:
       window.__MF_UPGRADES__.refreshOpenShop();
     }
   }
-  function applyServerCoins(acc){
-    if (!acc || typeof acc.coins !== "number") return;
+  function handleFirestoreError(error, operationType, path){
+    var u = fb && fb.auth ? fb.auth.currentUser : null;
+    var errInfo = {
+      error: error instanceof Error ? error.message : String(error),
+      authInfo: {
+        userId: u ? u.uid : null,
+        email: u ? u.email : null,
+        emailVerified: u ? u.emailVerified : null,
+        isAnonymous: u ? u.isAnonymous : null,
+        tenantId: u ? u.tenantId : null,
+        providerInfo: u && Array.isArray(u.providerData) ? u.providerData.map(function(p){
+          return { providerId: p.providerId, email: p.email };
+        }) : []
+      },
+      operationType: operationType,
+      path: path
+    };
+    console.error("Firestore Error: ", JSON.stringify(errInfo));
+    return new Error(JSON.stringify(errInfo));
+  }
+
+  async function initFirebase(){
+    if (fb) return fb;
+    if (fbInitPromise) return fbInitPromise;
+    fbInitPromise = (async function(){
+      var base = "https://www.gstatic.com/firebasejs/" + FIREBASE_VER + "/";
+      var cfgResp = await fetch("./firebase-applet-config.json", { cache: "no-store" });
+      if (!cfgResp.ok) throw new Error("No se pudo cargar firebase-applet-config.json");
+      var cfg = await cfgResp.json();
+
+      var mods = await Promise.all([
+        import(base + "firebase-app.js"),
+        import(base + "firebase-auth.js"),
+        import(base + "firebase-firestore.js")
+      ]);
+      var appMod = mods[0], authMod = mods[1], fsMod = mods[2];
+      var app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(cfg);
+      var auth = authMod.getAuth(app);
+      var db = fsMod.getFirestore(app, cfg.firestoreDatabaseId);
+      var provider = new authMod.GoogleAuthProvider();
+
+      fb = {
+        app: app,
+        auth: auth,
+        db: db,
+        provider: provider,
+        authMod: authMod,
+        fsMod: fsMod
+      };
+
+      // Startup connection validation
+      try {
+        await fsMod.getDocFromServer(fsMod.doc(db, "test", "connection"));
+      } catch (err) {
+        if (err && err.message && err.message.indexOf("the client is offline") !== -1) {
+          console.error("Please check your Firebase configuration.");
+        }
+      }
+
+      authMod.onAuthStateChanged(auth, async function(user){
+        authUser = user || null;
+        if (!user) {
+          isVerifiedAdmin = false;
+          setAdminInf(false);
+          return;
+        }
+        var adminOk = false;
+        if (user.emailVerified && user.email && user.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL) {
+          adminOk = true;
+        } else if (user.emailVerified) {
+          try {
+            var admSnap = await fsMod.getDoc(fsMod.doc(db, "admins", user.uid));
+            if (admSnap.exists()) adminOk = true;
+          } catch (_) {}
+        }
+        isVerifiedAdmin = adminOk;
+        setAdminInf(adminOk);
+        if (adminModalEl) {
+          var card = adminModalEl.querySelector(".mf-admin-card");
+          if (card) {
+            if (isVerifiedAdmin) renderAdminDashboard(card);
+            else renderAdminDenied(card);
+          }
+        }
+      });
+
+      return fb;
+    })().catch(function(err){
+      fbInitPromise = null;
+      throw err;
+    });
+    return fbInitPromise;
+  }
+
+  function applyRemoteGrant(data){
+    if (!data || !data.nameKey) return;
+    var seq = Number(data.grantSeq || 0);
+    if (!seq) return;
+    var applied = getAppliedGrantSeq(data.nameKey);
+    if (seq <= applied) return;
     var s = getSettings();
     if (!s) return;
-    var cur = Math.max(0, Math.floor(Number(s.coins || 0)));
-    var srv = Math.max(0, Math.floor(Number(acc.coins || 0)));
-    if (acc.lastGrantAt && acc.lastGrantAt > lastSyncedAt && srv !== cur) {
-      s.coins = srv;
-      lastSyncedCoins = srv;
-      lastSyncedAt = acc.lastGrantAt;
-      var eng = getEngine();
-      if (eng && typeof eng.emitSettings === "function") eng.emitSettings();
-      if (window.__MF_UPGRADES__ && typeof window.__MF_UPGRADES__.refreshOpenShop === "function") {
-        window.__MF_UPGRADES__.refreshOpenShop();
-      }
-      var delta = Number(acc.lastGrantAmount || 0);
-      showToast(delta > 0
+    var mode = data.lastGrantMode;
+    var delta = Math.floor(Number(data.lastGrantAmount || 0));
+    var cur = clampCoins(s.coins);
+    if (mode === "set") {
+      s.coins = clampCoins(data.coins);
+      showToast("Saldo actualizado por admin: " + s.coins.toLocaleString("es-ES") + " monedas.");
+    } else if (mode === "add") {
+      s.coins = clampCoins(cur + delta);
+      showToast(delta >= 0
         ? ("¡El admin te envió +" + delta.toLocaleString("es-ES") + " monedas!")
-        : ("Saldo actualizado por admin: " + srv.toLocaleString("es-ES") + " monedas."));
+        : ("El admin ajustó tus monedas (" + delta.toLocaleString("es-ES") + ")."));
+    }
+    setAppliedGrantSeq(data.nameKey, seq);
+    var eng = getEngine();
+    if (eng && typeof eng.emitSettings === "function") eng.emitSettings();
+    if (window.__MF_UPGRADES__ && typeof window.__MF_UPGRADES__.refreshOpenShop === "function") {
+      window.__MF_UPGRADES__.refreshOpenShop();
     }
   }
-  async function api(url, opts){
-    opts = opts || {};
-    var method = (opts.method || "GET").toUpperCase();
-    var headers = Object.assign({ "Accept": "application/json" }, opts.headers || {});
-    if (opts.body !== undefined && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
-    if (adminToken && opts.auth) headers.Authorization = "Bearer " + adminToken;
-    var res = await fetch(url, {
-      method: method,
-      headers: headers,
-      cache: "no-store",
-      credentials: "same-origin",
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
-    });
-    var ct = String(res.headers.get("content-type") || "");
-    var data = null;
-    if (ct.indexOf("application/json") !== -1) {
-      try { data = await res.json(); } catch (_) {}
-    } else {
-      try {
-        var rawTxt = await res.text();
-        if (rawTxt && rawTxt.trim().charAt(0) === "{") data = JSON.parse(rawTxt);
-      } catch (_) {}
+
+  async function watchRealAccount(){
+    if (IS_PREVIEW || !account || !account.nameKey) return;
+    if (accountUnsub) { try { accountUnsub(); } catch (_) {} accountUnsub = null; }
+    try {
+      var inst = await initFirebase();
+      var path = "player_accounts/" + account.nameKey;
+      var ref = inst.fsMod.doc(inst.db, "player_accounts", account.nameKey);
+      accountUnsub = inst.fsMod.onSnapshot(ref, function(snap){
+        if (snap && snap.exists()) applyRemoteGrant(snap.data());
+      }, function(err){
+        handleFirestoreError(err, OperationType.GET, path);
+      });
+    } catch (err) {
+      console.warn("[MF Accounts] Could not subscribe:", err);
     }
-    return { status: res.status, ok: res.ok, data: data, isHtml: ct.indexOf("text/html") !== -1 };
   }
-  async function registerOnServer(name, allowFallback){
-    // Preview accounts stay strictly local so they never occupy a real name (like "admin")
+
+  async function registerAccount(name){
+    var cleanName = sanitizeName(name);
+    var nameKey = toNameKey(cleanName);
+    if (cleanName.length < 2 || nameKey.length < 2) {
+      return { ok: false, error: "Usa un nombre válido de al menos 2 letras o números." };
+    }
+    // Preview accounts stay strictly local so they never take a real name (like "admin")
     if (IS_PREVIEW) {
-      account = { id: "preview_" + Date.now(), name: name, preview: true };
+      account = { id: "preview_" + nameKey, name: cleanName, nameKey: nameKey, preview: true };
       saveLocalAccount(account);
       updateBadge();
       return { ok: true, preview: true };
     }
-    var s = getSettings();
-    var coins = s ? Math.max(0, Math.floor(Number(s.coins || 0))) : 0;
+    var inst;
     try {
-      var resp = await api("/api/accounts/register", {
-        method: "POST",
-        body: { id: account && account.id && String(account.id).indexOf("local_") !== 0 && String(account.id).indexOf("preview_") !== 0 ? account.id : undefined, name: name, coins: coins }
+      inst = await initFirebase();
+    } catch (err) {
+      return { ok: false, error: "No se pudo conectar con Firebase. Intenta de nuevo." };
+    }
+    var ref = inst.fsMod.doc(inst.db, "player_accounts", nameKey);
+    var path = "player_accounts/" + nameKey;
+    try {
+      var existing = await inst.fsMod.getDoc(ref);
+      if (existing.exists()) {
+        return { ok: false, duplicate: true, error: "Ese nombre ya está en uso. Elige otro nombre." };
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, path);
+      return { ok: false, error: "No se pudo verificar el nombre en la nube." };
+    }
+    var s = getSettings();
+    var initialCoins = s ? Math.min(MAX_SELF_INITIAL_COINS, clampCoins(s.coins)) : 0;
+    try {
+      await inst.fsMod.setDoc(ref, {
+        name: cleanName,
+        nameKey: nameKey,
+        coins: initialCoins,
+        grantSeq: 0,
+        lastGrantAmount: 0,
+        lastGrantMode: "none",
+        createdAt: inst.fsMod.serverTimestamp(),
+        updatedAt: inst.fsMod.serverTimestamp()
       });
-      if (resp.status === 409) {
-        return { ok: false, duplicate: true, error: (resp.data && resp.data.error) || "Ese nombre ya está en uso. Elige otro nombre." };
+      account = { id: nameKey, name: cleanName, nameKey: nameKey };
+      saveLocalAccount(account);
+      updateBadge();
+      watchRealAccount();
+      return { ok: true };
+    } catch (err) {
+      var msg = String(err && err.message || "");
+      if (msg.indexOf("permission") !== -1 || (err && err.code === "permission-denied")) {
+        return { ok: false, duplicate: true, error: "Ese nombre ya está en uso. Elige otro nombre." };
       }
-      if (resp.ok && resp.data && resp.data.account) {
-        account = { id: resp.data.account.id, name: resp.data.account.name };
-        saveLocalAccount(account);
-        lastSyncedCoins = coins;
-        lastSyncedAt = Date.now();
-        updateBadge();
-        return { ok: true };
-      }
-      if (!allowFallback && resp.data && resp.data.error) {
-        return { ok: false, error: resp.data.error };
-      }
-    } catch (_) {}
-    if (!allowFallback) {
-      return { ok: false, error: "No se pudo conectar con el servidor para validar el nombre. Intenta de nuevo." };
+      handleFirestoreError(err, OperationType.CREATE, path);
+      return { ok: false, error: "Error al crear la cuenta. Intenta de nuevo." };
     }
-    account = { id: (account && account.id) || ("local_" + Date.now()), name: name };
-    saveLocalAccount(account);
-    updateBadge();
-    return { ok: true, offline: true };
-  }
-  async function syncAccountTick(){
-    if (IS_PREVIEW) return;
-    if (!account || !account.id || String(account.id).indexOf("local_") === 0 || String(account.id).indexOf("preview_") === 0) return;
-    if (isInMatch()) return;
-    var s = getSettings();
-    try {
-      var me = await api("/api/accounts/me?id=" + encodeURIComponent(account.id));
-      if (me.ok && me.data && me.data.account) {
-        var srvAcc = me.data.account;
-        if (srvAcc.lastGrantAt && srvAcc.lastGrantAt > lastSyncedAt) {
-          applyServerCoins(srvAcc);
-          return;
-        }
-        if (s && !adminInfActive) {
-          var cur = Math.max(0, Math.floor(Number(s.coins || 0)));
-          if (lastSyncedCoins !== null && cur !== lastSyncedCoins) {
-            var synced = await api("/api/accounts/sync-coins", {
-              method: "POST",
-              body: { id: account.id, coins: cur, clientTs: Date.now() }
-            });
-            if (synced.ok && synced.data && synced.data.account) {
-              if (synced.data.serverAuthoritative) applyServerCoins(synced.data.account);
-              else { lastSyncedCoins = cur; lastSyncedAt = Date.now(); }
-            }
-          } else if (lastSyncedCoins === null) {
-            lastSyncedCoins = Math.max(0, Math.floor(Number(srvAcc.coins || 0)));
-          }
-        }
-      }
-    } catch (_) {}
-  }
-
-  function genStrongPassword(){
-    var chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_=+?";
-    var arr = new Uint8Array(28);
-    crypto.getRandomValues(arr);
-    var out = "";
-    for (var i = 0; i < arr.length; i++) out += chars[arr[i] % chars.length];
-    return out;
-  }
-  function copyText(txt){
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      return navigator.clipboard.writeText(txt).then(function(){ return true; }, function(){ return false; });
-    }
-    return Promise.resolve(false);
   }
 
   function updateBadge(){
@@ -11448,15 +11566,18 @@ react/cjs/react-jsx-runtime.production.js:
     form.addEventListener("submit", async function(ev){
       ev.preventDefault();
       err.textContent = "";
-      var name = input.value.replace(/[\u0000-\u001F\u007F<>]/g, "").replace(/\s+/g, " ").trim();
-      if (name.length < 2) { err.textContent = "Ingresa un nombre de al menos 2 caracteres."; return; }
+      var name = sanitizeName(input.value);
+      if (name.length < 2 || toNameKey(name).length < 2) {
+        err.textContent = "Ingresa un nombre válido de al menos 2 letras o números.";
+        return;
+      }
       btn.disabled = true;
       btn.textContent = "Guardando...";
-      var result = await registerOnServer(name, false);
+      var result = await registerAccount(name);
       if (!result || !result.ok) {
         btn.disabled = false;
         btn.textContent = "Entrar al Juego";
-        err.textContent = (result && result.error) || "Ese nombre ya está en uso o no se pudo registrar.";
+        err.textContent = (result && result.error) || "Ese nombre ya está en uso.";
         input.focus();
         return;
       }
@@ -11482,65 +11603,6 @@ react/cjs/react-jsx-runtime.production.js:
     adminModalEl = null;
   }
 
-  async function openAdminPanel(){
-    closeAdminPanel();
-    adminModalEl = document.createElement("div");
-    adminModalEl.id = "mfAdminModal";
-    adminModalEl.addEventListener("click", function(ev){ if (ev.target === adminModalEl) closeAdminPanel(); });
-
-    var card = document.createElement("div");
-    card.className = "mf-admin-card";
-    adminModalEl.appendChild(card);
-    document.body.appendChild(adminModalEl);
-
-    var statusMsg = document.createElement("div");
-    statusMsg.style.cssText = "font-size:13px;color:#cbd5e1;padding:12px 0;";
-    statusMsg.textContent = "Conectando con el servidor...";
-    card.appendChild(statusMsg);
-
-    var st;
-    try {
-      st = await api("/api/admin/status", { auth: true });
-    } catch (_) {
-      card.innerHTML = "";
-      var offTitle = document.createElement("h3");
-      offTitle.style.cssText = "margin:0 0 8px;color:#bae6fd;";
-      offTitle.textContent = "Panel de Administrador";
-      var offP = document.createElement("p");
-      offP.style.cssText = "margin:0 0 14px;font-size:12px;color:#cbd5e1;";
-      offP.textContent = "El servidor de cuentas no está disponible en modo archivo local. Ejecuta el juego desde el servidor para gestionar cuentas y monedas.";
-      var closeB = document.createElement("button");
-      closeB.type = "button"; closeB.className = "mf-acc-btn-sec"; closeB.textContent = "Cerrar";
-      closeB.addEventListener("click", closeAdminPanel);
-      card.appendChild(offTitle); card.appendChild(offP); card.appendChild(closeB);
-      return;
-    }
-
-    if (!st.ok || !st.data) {
-      buildAdminHeader(card, "Panel de Administrador");
-      var errP = document.createElement("p");
-      errP.style.cssText = "margin:0 0 12px;font-size:12px;color:#fca5a5;line-height:1.45;";
-      if (st.isHtml) {
-        errP.textContent = "Esta URL está sirviendo el modo estático sin servidor de cuentas. Abre la app publicada/servidor actualizado para usar el panel de admin.";
-      } else {
-        errP.textContent = "No se pudo consultar el estado del panel de admin (HTTP " + st.status + "). Recarga la página o intenta de nuevo.";
-      }
-      var retryB = document.createElement("button");
-      retryB.type = "button"; retryB.className = "mf-acc-btn-sec"; retryB.textContent = "Reintentar";
-      retryB.addEventListener("click", openAdminPanel);
-      card.appendChild(errP); card.appendChild(retryB);
-      return;
-    }
-
-    if (st.data.authenticated && adminToken) {
-      renderAdminDashboard(card);
-    } else if (st.data.needsSetup) {
-      renderAdminSetup(card);
-    } else {
-      renderAdminLogin(card);
-    }
-  }
-
   function buildAdminHeader(card, titleText){
     card.innerHTML = "";
     var head = document.createElement("div");
@@ -11555,123 +11617,124 @@ react/cjs/react-jsx-runtime.production.js:
     card.appendChild(head);
   }
 
-  function renderAdminSetup(card){
-    buildAdminHeader(card, "Configurar Clave de Admin");
-    var info = document.createElement("p");
-    info.style.cssText = "margin:0 0 12px;font-size:12px;color:#cbd5e1;line-height:1.45;";
-    info.textContent = "Aún no se ha configurado la clave de administrador. Genera una clave ultra segura, cópiala y guárdala (solo se muestra aquí una vez y se almacena cifrada en el servidor).";
-    card.appendChild(info);
+  async function openAdminPanel(){
+    closeAdminPanel();
+    adminModalEl = document.createElement("div");
+    adminModalEl.id = "mfAdminModal";
+    adminModalEl.addEventListener("click", function(ev){ if (ev.target === adminModalEl) closeAdminPanel(); });
 
-    var generated = genStrongPassword();
-    var pwBox = document.createElement("input");
-    pwBox.type = "text"; pwBox.className = "mf-acc-input";
-    pwBox.value = generated; pwBox.style.cssText = "font-family:monospace;font-size:13px;letter-spacing:.03em;margin-bottom:10px;";
-    card.appendChild(pwBox);
+    var card = document.createElement("div");
+    card.className = "mf-admin-card";
+    adminModalEl.appendChild(card);
+    document.body.appendChild(adminModalEl);
 
-    var row = document.createElement("div");
-    row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;";
-    var regen = document.createElement("button");
-    regen.type = "button"; regen.className = "mf-acc-btn-sec"; regen.textContent = "Regenerar";
-    regen.addEventListener("click", function(){ pwBox.value = genStrongPassword(); });
-    var copyBtn = document.createElement("button");
-    copyBtn.type = "button"; copyBtn.className = "mf-acc-btn-sec"; copyBtn.textContent = "Copiar clave";
-    copyBtn.addEventListener("click", function(){
-      copyText(pwBox.value).then(function(ok){ showToast(ok ? "Clave copiada al portapapeles." : "Selecciona y copia la clave manualmente."); });
-    });
-    row.appendChild(regen); row.appendChild(copyBtn);
-    card.appendChild(row);
+    buildAdminHeader(card, "Panel de Administrador");
+    var statusMsg = document.createElement("div");
+    statusMsg.style.cssText = "font-size:13px;color:#cbd5e1;padding:12px 0;";
+    statusMsg.textContent = "Conectando con Firebase...";
+    card.appendChild(statusMsg);
 
-    var err = document.createElement("div");
-    err.style.cssText = "font-size:12px;color:#fca5a5;min-height:16px;margin-bottom:8px;font-weight:700;";
-    card.appendChild(err);
+    try {
+      await initFirebase();
+    } catch (err) {
+      buildAdminHeader(card, "Panel de Administrador");
+      var errP = document.createElement("p");
+      errP.style.cssText = "margin:0 0 12px;font-size:12px;color:#fca5a5;line-height:1.45;";
+      errP.textContent = "No se pudo conectar con Firebase. Revisa tu conexión e intenta de nuevo.";
+      var retryB = document.createElement("button");
+      retryB.type = "button"; retryB.className = "mf-acc-btn-sec"; retryB.textContent = "Reintentar";
+      retryB.addEventListener("click", openAdminPanel);
+      card.appendChild(errP); card.appendChild(retryB);
+      return;
+    }
 
-    var claimBtn = document.createElement("button");
-    claimBtn.type = "button"; claimBtn.className = "mf-acc-btn"; claimBtn.style.width = "100%";
-    claimBtn.textContent = "Guardar Clave y Activar Admin";
-    claimBtn.addEventListener("click", async function(){
-      var val = pwBox.value.trim();
-      if (val.length < 12) { err.textContent = "Usa al menos 12 caracteres."; return; }
-      claimBtn.disabled = true;
-      var resp = await api("/api/admin/claim", { method: "POST", body: { passcode: val } });
-      if (resp.ok && resp.data && resp.data.token) {
-        adminToken = resp.data.token;
-        setAdminInf(true);
-        showToast("Admin activado · Monedas infinitas (∞) habilitadas.");
-        renderAdminDashboard(card);
-      } else {
-        claimBtn.disabled = false;
-        err.textContent = (resp.data && resp.data.error) || "No se pudo guardar la clave.";
-      }
-    });
-    card.appendChild(claimBtn);
+    if (authUser && isVerifiedAdmin) {
+      renderAdminDashboard(card);
+    } else if (authUser && !isVerifiedAdmin) {
+      renderAdminDenied(card);
+    } else {
+      renderAdminLogin(card);
+    }
   }
 
   function renderAdminLogin(card){
     buildAdminHeader(card, "Acceso de Administrador");
     var info = document.createElement("p");
-    info.style.cssText = "margin:0 0 12px;font-size:12px;color:#cbd5e1;line-height:1.45;";
-    info.textContent = "Pega tu clave de administrador para desbloquear monedas infinitas y enviar monedas a cualquier cuenta registrada.";
+    info.style.cssText = "margin:0 0 14px;font-size:12px;color:#cbd5e1;line-height:1.45;";
+    info.textContent = "Inicia sesión con tu cuenta de Google de administrador para activar monedas infinitas (∞) y enviar monedas a cualquier jugador registrado. No requiere servidor Node.";
     card.appendChild(info);
 
-    var form = document.createElement("form");
-    form.style.cssText = "display:flex;flex-direction:column;gap:10px;";
-    var input = document.createElement("input");
-    input.type = "password"; input.className = "mf-acc-input";
-    input.placeholder = "Pega tu clave de administrador...";
-    input.autocomplete = "current-password";
     var err = document.createElement("div");
-    err.style.cssText = "font-size:12px;color:#fca5a5;min-height:16px;font-weight:700;";
-    var btn = document.createElement("button");
-    btn.type = "submit"; btn.className = "mf-acc-btn"; btn.textContent = "Entrar como Admin";
+    err.style.cssText = "font-size:12px;color:#fca5a5;min-height:16px;margin-bottom:10px;font-weight:700;";
 
-    form.addEventListener("submit", async function(ev){
-      ev.preventDefault();
-      var pass = input.value.trim();
-      if (!pass) { err.textContent = "Ingresa la clave."; return; }
+    var btn = document.createElement("button");
+    btn.type = "button"; btn.className = "mf-acc-btn"; btn.style.width = "100%";
+    btn.textContent = "Entrar con Google (Admin)";
+    btn.addEventListener("click", async function(){
+      err.textContent = "";
       btn.disabled = true;
-      var resp = await api("/api/admin/login", { method: "POST", body: { passcode: pass } });
-      if (resp.ok && resp.data && resp.data.token) {
-        adminToken = resp.data.token;
-        setAdminInf(true);
-        showToast("¡Admin detectado! Monedas infinitas (∞) activas.");
-        renderAdminDashboard(card);
-      } else {
+      btn.textContent = "Verificando...";
+      try {
+        await fb.authMod.signInWithPopup(fb.auth, fb.provider);
+      } catch (e) {
         btn.disabled = false;
-        err.textContent = (resp.data && resp.data.error) || "Clave incorrecta.";
+        btn.textContent = "Entrar con Google (Admin)";
+        err.textContent = "No se pudo iniciar sesión con Google. Permite las ventanas emergentes e intenta de nuevo.";
       }
     });
-    form.appendChild(input); form.appendChild(err); form.appendChild(btn);
-    card.appendChild(form);
+    card.appendChild(err);
+    card.appendChild(btn);
+  }
+
+  function renderAdminDenied(card){
+    buildAdminHeader(card, "Acceso Restringido");
+    var p = document.createElement("p");
+    p.style.cssText = "margin:0 0 14px;font-size:12px;color:#fca5a5;line-height:1.45;";
+    p.textContent = "La cuenta " + ((authUser && authUser.email) || "") + " no tiene permisos de administrador.";
+    card.appendChild(p);
+    var outBtn = document.createElement("button");
+    outBtn.type = "button"; outBtn.className = "mf-acc-btn-sec"; outBtn.style.width = "100%";
+    outBtn.textContent = "Cerrar sesión";
+    outBtn.addEventListener("click", async function(){
+      try { await fb.authMod.signOut(fb.auth); } catch (_) {}
+      isVerifiedAdmin = false;
+      setAdminInf(false);
+      renderAdminLogin(card);
+    });
+    card.appendChild(outBtn);
   }
 
   async function refreshAccountsList(listWrap, targetNameInput){
     listWrap.innerHTML = "";
-    var resp = await api("/api/admin/accounts", { auth: true });
-    if (resp.status === 401) {
-      adminToken = "";
-      setAdminInf(false);
-      showToast("La sesión de admin expiró.");
-      openAdminPanel();
+    if (!fb || !isVerifiedAdmin) return;
+    var path = "player_accounts";
+    try {
+      var q = fb.fsMod.query(
+        fb.fsMod.collection(fb.db, path),
+        fb.fsMod.orderBy("updatedAt", "desc"),
+        fb.fsMod.limit(100)
+      );
+      var snap = await fb.fsMod.getDocs(q);
+      cachedAccounts = [];
+      snap.forEach(function(d){ cachedAccounts.push(d.data()); });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, path);
+      listWrap.textContent = "Error al cargar cuentas desde Firestore.";
       return;
     }
-    if (!resp.ok || !resp.data) {
-      listWrap.textContent = "Error al cargar cuentas.";
-      return;
-    }
-    cachedAccounts = Array.isArray(resp.data.accounts) ? resp.data.accounts : [];
     if (!cachedAccounts.length) {
       var empty = document.createElement("div");
       empty.style.cssText = "font-size:12px;color:#94a3b8;padding:8px 0;";
-      empty.textContent = "Aún no hay cuentas registradas.";
+      empty.textContent = "Aún no hay cuentas reales registradas.";
       listWrap.appendChild(empty);
       return;
     }
     cachedAccounts.forEach(function(acc){
       var row = document.createElement("div");
-      row.className = "mf-adm-row" + (selectedAccountId === acc.id ? " is-sel" : "");
+      row.className = "mf-adm-row" + (selectedNameKey === acc.nameKey ? " is-sel" : "");
       row.style.cursor = "pointer";
       row.addEventListener("click", function(){
-        selectedAccountId = acc.id;
+        selectedNameKey = acc.nameKey;
         targetNameInput.value = acc.name;
         refreshAccountsList(listWrap, targetNameInput);
       });
@@ -11681,12 +11744,12 @@ react/cjs/react-jsx-runtime.production.js:
       nm.textContent = acc.name;
       var idTxt = document.createElement("div");
       idTxt.style.cssText = "font-size:10px;color:#94a3b8;";
-      idTxt.textContent = acc.id;
+      idTxt.textContent = acc.nameKey;
       left.appendChild(nm); left.appendChild(idTxt);
 
       var right = document.createElement("div");
       right.style.cssText = "font-weight:900;color:#fde047;";
-      right.textContent = Math.max(0, Math.floor(Number(acc.coins || 0))).toLocaleString("es-ES") + " 💰";
+      right.textContent = clampCoins(acc.coins).toLocaleString("es-ES") + " 💰";
 
       row.appendChild(left); row.appendChild(right);
       listWrap.appendChild(row);
@@ -11695,6 +11758,11 @@ react/cjs/react-jsx-runtime.production.js:
 
   function renderAdminDashboard(card){
     buildAdminHeader(card, "Panel de Administrador");
+
+    var who = document.createElement("div");
+    who.style.cssText = "font-size:11px;color:#94a3b8;margin-bottom:10px;";
+    who.textContent = "Conectado como: " + ((authUser && authUser.email) || "Admin");
+    card.appendChild(who);
 
     var infBox = document.createElement("div");
     infBox.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:12px;background:rgba(250,204,21,.12);border:1px solid rgba(250,204,21,.45);margin-bottom:14px;";
@@ -11717,7 +11785,7 @@ react/cjs/react-jsx-runtime.production.js:
     targetInput.type = "text"; targetInput.className = "mf-acc-input";
     targetInput.placeholder = "Nombre del jugador (o elige abajo)";
     targetInput.style.marginBottom = "8px";
-    targetInput.addEventListener("input", function(){ selectedAccountId = ""; });
+    targetInput.addEventListener("input", function(){ selectedNameKey = ""; });
     card.appendChild(targetInput);
 
     var rowAmt = document.createElement("div");
@@ -11740,34 +11808,62 @@ react/cjs/react-jsx-runtime.production.js:
     sendBtn.type = "button"; sendBtn.className = "mf-acc-btn"; sendBtn.style.cssText = "width:100%;margin-bottom:14px;";
     sendBtn.textContent = "Aplicar monedas";
     sendBtn.addEventListener("click", async function(){
-      var nm = targetInput.value.trim();
+      var rawName = sanitizeName(targetInput.value);
+      var key = selectedNameKey || toNameKey(rawName);
       var amt = Math.floor(Number(amtInput.value));
-      if (!selectedAccountId && nm.length < 2) {
+      if (!key || key.length < 2) {
         feedback.style.color = "#fca5a5";
         feedback.textContent = "Elige un jugador o escribe su nombre.";
         return;
       }
-      if (!Number.isFinite(amt)) {
+      if (!Number.isFinite(amt) || Math.abs(amt) > MAX_GRANT_STEP) {
         feedback.style.color = "#fca5a5";
         feedback.textContent = "Cantidad inválida.";
         return;
       }
+      var mode = modeSel.value === "set" ? "set" : "add";
+      var ref = fb.fsMod.doc(fb.db, "player_accounts", key);
+      var path = "player_accounts/" + key;
       sendBtn.disabled = true;
-      var resp = await api("/api/admin/grant-coins", {
-        method: "POST", auth: true,
-        body: { id: selectedAccountId || undefined, name: nm, amount: amt, mode: modeSel.value }
-      });
-      sendBtn.disabled = false;
-      if (resp.ok && resp.data && resp.data.account) {
-        var upd = resp.data.account;
+      try {
+        var result = await fb.fsMod.runTransaction(fb.db, async function(tx){
+          var snap = await tx.get(ref);
+          if (!snap.exists()) {
+            var newCoins = mode === "set" ? clampCoins(amt) : clampCoins(amt);
+            tx.set(ref, {
+              name: rawName || key,
+              nameKey: key,
+              coins: newCoins,
+              grantSeq: 1,
+              lastGrantAmount: mode === "add" ? amt : newCoins,
+              lastGrantMode: mode,
+              createdAt: fb.fsMod.serverTimestamp(),
+              updatedAt: fb.fsMod.serverTimestamp()
+            });
+            return { name: rawName || key, coins: newCoins };
+          }
+          var cur = snap.data();
+          var prevCoins = clampCoins(cur.coins);
+          var prevSeq = Number(cur.grantSeq || 0);
+          var nextCoins = mode === "set" ? clampCoins(amt) : clampCoins(prevCoins + amt);
+          tx.update(ref, {
+            coins: nextCoins,
+            grantSeq: prevSeq + 1,
+            lastGrantAmount: mode === "add" ? amt : nextCoins,
+            lastGrantMode: mode,
+            updatedAt: fb.fsMod.serverTimestamp()
+          });
+          return { name: cur.name, coins: nextCoins };
+        });
         feedback.style.color = "#86efac";
-        feedback.textContent = "Listo: " + upd.name + " ahora tiene " + upd.coins.toLocaleString("es-ES") + " monedas.";
-        if (account && upd.id === account.id) applyServerCoins(upd);
+        feedback.textContent = "Listo: " + result.name + " ahora tiene " + result.coins.toLocaleString("es-ES") + " monedas.";
         refreshAccountsList(listWrap, targetInput);
-      } else {
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, path);
         feedback.style.color = "#fca5a5";
-        feedback.textContent = (resp.data && resp.data.error) || "Error al enviar monedas.";
+        feedback.textContent = "Error al aplicar monedas en Firestore.";
       }
+      sendBtn.disabled = false;
     });
     card.appendChild(sendBtn);
     card.appendChild(feedback);
@@ -11776,7 +11872,7 @@ react/cjs/react-jsx-runtime.production.js:
     listHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;";
     var lTitle = document.createElement("span");
     lTitle.style.cssText = "font-size:11px;font-weight:900;color:#94a3b8;text-transform:uppercase;";
-    lTitle.textContent = "Cuentas registradas";
+    lTitle.textContent = "Cuentas reales registradas";
     var refBtn = document.createElement("button");
     refBtn.type = "button"; refBtn.className = "mf-acc-btn-sec"; refBtn.textContent = "Actualizar";
     listHead.appendChild(lTitle); listHead.appendChild(refBtn);
@@ -11791,8 +11887,8 @@ react/cjs/react-jsx-runtime.production.js:
     logoutBtn.type = "button"; logoutBtn.className = "mf-acc-btn-sec"; logoutBtn.style.width = "100%";
     logoutBtn.textContent = "Cerrar sesión de admin";
     logoutBtn.addEventListener("click", async function(){
-      try { await api("/api/admin/logout", { method: "POST", auth: true }); } catch (_) {}
-      adminToken = "";
+      try { await fb.authMod.signOut(fb.auth); } catch (_) {}
+      isVerifiedAdmin = false;
       setAdminInf(false);
       showToast("Sesión de admin cerrada.");
       closeAdminPanel();
@@ -11805,9 +11901,11 @@ react/cjs/react-jsx-runtime.production.js:
   function init(){
     ensureBadge();
     account = loadLocalAccount();
+    // Initialize Firebase eagerly in background so returning admin gets ∞ coins automatically
+    initFirebase().catch(function(){});
     if (account) {
       updateBadge();
-      if (!IS_PREVIEW) registerOnServer(account.name, true);
+      if (!IS_PREVIEW) watchRealAccount();
     } else {
       var prompted = false;
       var promptOnce = function(){
@@ -11836,12 +11934,12 @@ react/cjs/react-jsx-runtime.production.js:
     });
     updateBadge();
     setInterval(updateBadge, 500);
-    setInterval(syncAccountTick, 8000);
   }
 
   window.__MF_ACCOUNT__ = {
     getAccount: function(){ return account; },
-    isAdmin: function(){ return !!adminToken; },
+    isAdmin: function(){ return isVerifiedAdmin; },
+    isPreview: function(){ return IS_PREVIEW; },
     openAdmin: openAdminPanel
   };
 
