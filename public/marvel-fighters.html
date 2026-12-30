@@ -11136,7 +11136,7 @@ react/cjs/react-jsx-runtime.production.js:
     padding: 8px 12px; border-radius: 10px; cursor: pointer;
   }
   #mfHudBadge {
-    position: fixed; top: 10px; left: 10px; z-index: 60;
+    position: fixed; top: 10px; left: 10px; z-index: 9500;
     display: flex; align-items: center; gap: 6px;
     background: rgba(2,6,23,.72); border: 1px solid rgba(250,204,21,.45);
     border-radius: 999px; padding: 4px 10px 4px 8px;
@@ -11338,9 +11338,10 @@ react/cjs/react-jsx-runtime.production.js:
 
   function updateBadge(){
     if (!badgeEl) return;
-    var hide = !account || isInMatch();
+    var bootDone = window.__MF_BOOT_STATE__ === "done" || !document.documentElement.classList.contains("mf-booting");
+    var hide = !bootDone || isInMatch();
     badgeEl.classList.toggle("mf-hidden", hide);
-    if (badgeNameEl && account) badgeNameEl.textContent = account.name;
+    if (badgeNameEl) badgeNameEl.textContent = account ? account.name : "Sin nombre";
     if (badgeInfEl) badgeInfEl.style.display = adminInfActive ? "inline-block" : "none";
   }
   function ensureBadge(){
@@ -11353,6 +11354,9 @@ react/cjs/react-jsx-runtime.production.js:
     ico.textContent = "👤";
     badgeNameEl = document.createElement("span");
     badgeNameEl.textContent = "";
+    badgeNameEl.style.cursor = "pointer";
+    badgeNameEl.title = "Configurar nombre de jugador";
+    badgeNameEl.addEventListener("click", function(){ if (!account) showNameGate(); });
 
     badgeInfEl = document.createElement("span");
     badgeInfEl.className = "mf-badge-inf";
@@ -11755,16 +11759,32 @@ react/cjs/react-jsx-runtime.production.js:
       updateBadge();
       registerOnServer(account.name);
     } else {
-      var showWhenReady = function(){
-        if (window.__MF_BOOT_STATE__ === "done") {
-          setTimeout(showNameGate, 250);
-        } else {
-          window.addEventListener("mf-start-complete", function(){ setTimeout(showNameGate, 250); }, { once: true });
-          setTimeout(function(){ if (!account && !gateEl && document.getElementById("root") && document.getElementById("root").children.length > 0 && !document.documentElement.classList.contains("mf-booting")) showNameGate(); }, 1800);
-        }
+      var prompted = false;
+      var promptOnce = function(){
+        if (prompted || account || gateEl) return;
+        prompted = true;
+        setTimeout(showNameGate, 250);
       };
-      showWhenReady();
+      if (window.__MF_BOOT_STATE__ === "done") {
+        promptOnce();
+      } else {
+        document.addEventListener("mf-start-complete", promptOnce, { once: true });
+        var bootWait = setInterval(function(){
+          if (account || gateEl) { clearInterval(bootWait); return; }
+          if (window.__MF_BOOT_STATE__ === "done") {
+            clearInterval(bootWait);
+            promptOnce();
+          }
+        }, 350);
+      }
     }
+    window.addEventListener("keydown", function(ev){
+      if (ev.altKey && (ev.key === "a" || ev.key === "A")) {
+        ev.preventDefault();
+        openAdminPanel();
+      }
+    });
+    updateBadge();
     setInterval(updateBadge, 500);
     setInterval(syncAccountTick, 8000);
   }
