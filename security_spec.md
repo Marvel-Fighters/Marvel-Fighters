@@ -3,7 +3,7 @@
 ## 1. Data Invariants
 1. **Unique Fighter Names**: Every `/player_accounts/{nameKey}` document ID equals its normalized lowercase `nameKey` (`^[a-z0-9_\-]{2,24}$`). Firestore `create` rules reject collisions atomically.
 2. **Zero PII in Public Account Docs**: `player_accounts` holds only nickname, normalized key, coin grant state, and server timestamps—never emails, phone numbers, addresses, or passwords.
-3. **Strict Admin Gate**: Only a Firebase-authenticated Google user with `email_verified == true` and either the bootstrapped owner email (`thiagotumbaco357@gmail.com`) or an existing `/admins/{uid}` document can list all accounts, update coin grants, or delete accounts.
+3. **Strict Admin Gate**: Only a Firebase-authenticated Google user with `email_verified == true` and either the bootstrapped owner email (`thiagonil577@gmail.com`) or an existing `/admins/{uid}` document can list all accounts, update coin grants, or delete accounts.
 4. **No Self-Coin Minting**: Non-admin account creation caps `coins <= 5000`, `grantSeq == 0`, `lastGrantAmount == 0`, and `lastGrantMode == 'none'`. Non-admins cannot update any document in `player_accounts`.
 5. **Strict Schema & Timestamps**: All writes pass `isValidPlayerAccount(incoming())` enforcing `hasAll`/`hasOnly` keys, exact types, bounded sizes, and `request.time` server timestamps. `nameKey` and `createdAt` are immutable after creation.
 
@@ -15,7 +15,7 @@
 5. **Non-Admin Coin Update**: Non-admin calls `update` on `/player_accounts/hero` changing `coins` and `grantSeq`.
 6. **Non-Admin Account Scraping**: Non-admin calls `list` on `/player_accounts`.
 7. **Non-Admin Account Deletion**: Non-admin calls `delete` on `/player_accounts/hero`.
-8. **Admin Email Spoof (Unverified)**: Caller with `email: 'thiagotumbaco357@gmail.com'` and `email_verified: false` calls `list` on `/player_accounts`.
+8. **Admin Email Spoof (Unverified)**: Caller with `email: 'thiagonil577@gmail.com'` and `email_verified: false` calls `list` on `/player_accounts`.
 9. **Self-Assigned Admin Record**: Attacker calls `create` on `/admins/{attackerUid}`.
 10. **ID Poisoning**: Caller creates `/player_accounts/` + `"a".repeat(200)` or ID with special characters.
 11. **Value Poisoning on Update**: Even an admin calls `update` on `/player_accounts/hero` with `coins: "infinite"` or negative `coins: -5`.

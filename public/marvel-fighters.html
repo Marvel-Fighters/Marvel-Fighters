@@ -11178,7 +11178,7 @@ react/cjs/react-jsx-runtime.production.js:
   var IS_PREVIEW = isPreviewHost();
   var ACC_KEY = IS_PREVIEW ? "mf_player_account_preview_v1" : "mf_player_account_v1";
   var GRANT_SEQ_KEY = "mf_last_grant_seq_v1";
-  var BOOTSTRAP_ADMIN_EMAIL = "thiagotumbaco357@gmail.com";
+  var BOOTSTRAP_ADMIN_EMAIL = "thiagonil577@gmail.com";
   var MAX_COINS = 999999999;
   var MAX_GRANT_STEP = 100000000;
   var MAX_SELF_INITIAL_COINS = 5000;
@@ -11312,7 +11312,8 @@ react/cjs/react-jsx-runtime.production.js:
     if (fbInitPromise) return fbInitPromise;
     fbInitPromise = (async function(){
       var base = "https://www.gstatic.com/firebasejs/" + FIREBASE_VER + "/";
-      var cfgResp = await fetch("./firebase-applet-config.json", { cache: "no-store" });
+      var cfgUrl = new URL("./firebase-applet-config.json", window.location.href).href;
+      var cfgResp = await fetch(cfgUrl, { cache: "no-store" });
       if (!cfgResp.ok) throw new Error("No se pudo cargar firebase-applet-config.json");
       var cfg = await cfgResp.json();
 
@@ -11326,6 +11327,7 @@ react/cjs/react-jsx-runtime.production.js:
       var auth = authMod.getAuth(app);
       var db = fsMod.getFirestore(app, cfg.firestoreDatabaseId);
       var provider = new authMod.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
 
       fb = {
         app: app,
@@ -11659,13 +11661,16 @@ react/cjs/react-jsx-runtime.production.js:
 
   function renderAdminLogin(card){
     buildAdminHeader(card, "Acceso de Administrador");
+    var inIframe = false;
+    try { inIframe = window.self !== window.top; } catch (_) { inIframe = true; }
+
     var info = document.createElement("p");
-    info.style.cssText = "margin:0 0 14px;font-size:12px;color:#cbd5e1;line-height:1.45;";
-    info.textContent = "Inicia sesión con tu cuenta de Google de administrador para activar monedas infinitas (∞) y enviar monedas a cualquier jugador registrado. No requiere servidor Node.";
+    info.style.cssText = "margin:0 0 12px;font-size:12px;color:#cbd5e1;line-height:1.45;";
+    info.textContent = "Inicia sesión con la cuenta de Google de administrador (" + BOOTSTRAP_ADMIN_EMAIL + ") para activar monedas infinitas (∞) y enviar monedas a cualquier jugador registrado.";
     card.appendChild(info);
 
     var err = document.createElement("div");
-    err.style.cssText = "font-size:12px;color:#fca5a5;min-height:16px;margin-bottom:10px;font-weight:700;";
+    err.style.cssText = "font-size:12px;color:#fca5a5;min-height:16px;margin-bottom:10px;font-weight:700;line-height:1.4;";
 
     var btn = document.createElement("button");
     btn.type = "button"; btn.className = "mf-acc-btn"; btn.style.width = "100%";
@@ -11673,17 +11678,48 @@ react/cjs/react-jsx-runtime.production.js:
     btn.addEventListener("click", async function(){
       err.textContent = "";
       btn.disabled = true;
-      btn.textContent = "Verificando...";
+      btn.textContent = "Abriendo Google...";
       try {
-        await fb.authMod.signInWithPopup(fb.auth, fb.provider);
+        var cred = await fb.authMod.signInWithPopup(fb.auth, fb.provider);
+        var u = cred && cred.user;
+        if (u) {
+          authUser = u;
+          var isOwner = !!(u.emailVerified && u.email && u.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL);
+          isVerifiedAdmin = isOwner;
+          setAdminInf(isOwner);
+          if (isOwner) renderAdminDashboard(card);
+          else renderAdminDenied(card);
+        }
       } catch (e) {
         btn.disabled = false;
         btn.textContent = "Entrar con Google (Admin)";
-        err.textContent = "No se pudo iniciar sesión con Google. Permite las ventanas emergentes e intenta de nuevo.";
+        var code = (e && e.code) ? String(e.code) : "desconocido";
+        if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+          err.textContent = "La ventana de Google se cerró antes de completar el acceso (" + code + "). Si estás dentro de la vista previa integrada, usa el botón \"Abrir en pestaña nueva\" de abajo.";
+        } else if (code === "auth/popup-blocked") {
+          err.textContent = "El navegador bloqueó la ventana emergente (" + code + "). Usa \"Abrir en pestaña nueva\" o permite ventanas emergentes.";
+        } else if (code === "auth/unauthorized-domain") {
+          err.textContent = "Este dominio (" + window.location.hostname + ") no está autorizado en Firebase Auth (" + code + "). Agrégalo en Firebase Console > Authentication > Settings > Authorized domains.";
+        } else if (code === "auth/operation-not-allowed") {
+          err.textContent = "El inicio de sesión con Google no está activado en Firebase Auth (" + code + ").";
+        } else {
+          err.textContent = "No se pudo iniciar sesión (" + code + "). " + ((e && e.message) ? e.message : "");
+        }
       }
     });
     card.appendChild(err);
     card.appendChild(btn);
+
+    var openTabLink = document.createElement("a");
+    openTabLink.href = window.location.href;
+    openTabLink.target = "_blank";
+    openTabLink.rel = "noopener noreferrer";
+    openTabLink.className = "mf-acc-btn-sec";
+    openTabLink.style.cssText = "display:block;text-align:center;text-decoration:none;margin-top:10px;";
+    openTabLink.textContent = inIframe
+      ? "↗ Abrir en pestaña nueva (si la ventana se cierra)"
+      : "↗ Abrir en pestaña nueva";
+    card.appendChild(openTabLink);
   }
 
   function renderAdminDenied(card){
