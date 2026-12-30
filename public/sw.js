@@ -356,8 +356,13 @@ self.addEventListener("fetch", (event) => {
   }
   if (url.origin !== self.location.origin) return;
 
-  // Always let the browser fetch version metadata and file manifests directly (never stale!)
-  if (url.pathname.endsWith("/version.json") || url.pathname.endsWith("/manifest-files.json")) {
+  // Always bypass service worker for API calls, version metadata, and file manifests
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname.includes("/api/") ||
+    url.pathname.endsWith("/version.json") ||
+    url.pathname.endsWith("/manifest-files.json")
+  ) {
     return;
   }
 

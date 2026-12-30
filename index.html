@@ -11169,7 +11169,14 @@ react/cjs/react-jsx-runtime.production.js:
 </style>
 <script id="mf-account-admin">(function(){
   "use strict";
-  var ACC_KEY = "mf_player_account_v1";
+  function isPreviewHost(){
+    try {
+      var h = String(window.location.hostname || "");
+      return /^ais-dev-/i.test(h) || h === "localhost" || h === "127.0.0.1";
+    } catch (_) { return false; }
+  }
+  var IS_PREVIEW = isPreviewHost();
+  var ACC_KEY = IS_PREVIEW ? "mf_player_account_preview_v1" : "mf_player_account_v1";
   var adminToken = ""; // Strictly in-memory (never persisted to storage)
   var adminInfActive = false;
   var account = null;
@@ -11250,48 +11257,70 @@ react/cjs/react-jsx-runtime.production.js:
   }
   async function api(url, opts){
     opts = opts || {};
-    var headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+    var method = (opts.method || "GET").toUpperCase();
+    var headers = Object.assign({ "Accept": "application/json" }, opts.headers || {});
+    if (opts.body !== undefined && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
     if (adminToken && opts.auth) headers.Authorization = "Bearer " + adminToken;
     var res = await fetch(url, {
-      method: opts.method || "GET",
+      method: method,
       headers: headers,
-      body: opts.body ? JSON.stringify(opts.body) : undefined
+      cache: "no-store",
+      credentials: "same-origin",
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
     });
+    var ct = String(res.headers.get("content-type") || "");
     var data = null;
-    try { data = await res.json(); } catch (_) {}
-    return { status: res.status, ok: res.ok, data: data };
+    if (ct.indexOf("application/json") !== -1) {
+      try { data = await res.json(); } catch (_) {}
+    } else {
+      try {
+        var rawTxt = await res.text();
+        if (rawTxt && rawTxt.trim().charAt(0) === "{") data = JSON.parse(rawTxt);
+      } catch (_) {}
+    }
+    return { status: res.status, ok: res.ok, data: data, isHtml: ct.indexOf("text/html") !== -1 };
   }
-  async function registerOnServer(name){
+  async function registerOnServer(name, allowFallback){
+    // Preview accounts stay strictly local so they never occupy a real name (like "admin")
+    if (IS_PREVIEW) {
+      account = { id: "preview_" + Date.now(), name: name, preview: true };
+      saveLocalAccount(account);
+      updateBadge();
+      return { ok: true, preview: true };
+    }
     var s = getSettings();
     var coins = s ? Math.max(0, Math.floor(Number(s.coins || 0))) : 0;
     try {
       var resp = await api("/api/accounts/register", {
         method: "POST",
-        body: { id: account && account.id ? account.id : undefined, name: name, coins: coins }
+        body: { id: account && account.id && String(account.id).indexOf("local_") !== 0 && String(account.id).indexOf("preview_") !== 0 ? account.id : undefined, name: name, coins: coins }
       });
+      if (resp.status === 409) {
+        return { ok: false, duplicate: true, error: (resp.data && resp.data.error) || "Ese nombre ya está en uso. Elige otro nombre." };
+      }
       if (resp.ok && resp.data && resp.data.account) {
         account = { id: resp.data.account.id, name: resp.data.account.name };
         saveLocalAccount(account);
-        if (resp.data.reused && typeof resp.data.account.coins === "number" && s) {
-          s.coins = Math.max(0, Math.floor(resp.data.account.coins));
-          lastSyncedCoins = s.coins;
-          lastSyncedAt = resp.data.account.lastGrantAt || Date.now();
-          getEngine() && getEngine().emitSettings();
-        } else {
-          lastSyncedCoins = coins;
-          lastSyncedAt = Date.now();
-        }
+        lastSyncedCoins = coins;
+        lastSyncedAt = Date.now();
         updateBadge();
-        return true;
+        return { ok: true };
+      }
+      if (!allowFallback && resp.data && resp.data.error) {
+        return { ok: false, error: resp.data.error };
       }
     } catch (_) {}
+    if (!allowFallback) {
+      return { ok: false, error: "No se pudo conectar con el servidor para validar el nombre. Intenta de nuevo." };
+    }
     account = { id: (account && account.id) || ("local_" + Date.now()), name: name };
     saveLocalAccount(account);
     updateBadge();
-    return false;
+    return { ok: true, offline: true };
   }
   async function syncAccountTick(){
-    if (!account || !account.id || String(account.id).indexOf("local_") === 0) return;
+    if (IS_PREVIEW) return;
+    if (!account || !account.id || String(account.id).indexOf("local_") === 0 || String(account.id).indexOf("preview_") === 0) return;
     if (isInMatch()) return;
     var s = getSettings();
     try {
@@ -11386,7 +11415,7 @@ react/cjs/react-jsx-runtime.production.js:
 
     var tag = document.createElement("div");
     tag.style.cssText = "font-size:11px;font-weight:900;letter-spacing:.12em;color:#facc15;text-transform:uppercase;margin-bottom:6px;";
-    tag.textContent = "Cuenta de Jugador · Sin correo";
+    tag.textContent = IS_PREVIEW ? "Vista Previa Local · No ocupa nombre real" : "Cuenta de Jugador · Sin correo";
 
     var title = document.createElement("h2");
     title.style.cssText = "margin:0 0 8px;font-size:22px;font-weight:900;color:#fff;";
@@ -11394,7 +11423,9 @@ react/cjs/react-jsx-runtime.production.js:
 
     var sub = document.createElement("p");
     sub.style.cssText = "margin:0 0 16px;font-size:12px;color:#cbd5e1;line-height:1.45;";
-    sub.textContent = "Elige tu nombre de luchador para guardar tu cuenta y recibir monedas de eventos o del administrador.";
+    sub.textContent = IS_PREVIEW
+      ? "Estás en la vista previa: tu nombre aquí es solo local para pruebas, así podrás usar ese mismo nombre (por ejemplo, admin) en la página real."
+      : "Elige un nombre único de luchador para guardar tu cuenta y recibir monedas de eventos o del administrador.";
 
     var form = document.createElement("form");
     form.style.cssText = "display:flex;flex-direction:column;gap:12px;";
@@ -11416,14 +11447,22 @@ react/cjs/react-jsx-runtime.production.js:
 
     form.addEventListener("submit", async function(ev){
       ev.preventDefault();
+      err.textContent = "";
       var name = input.value.replace(/[\u0000-\u001F\u007F<>]/g, "").replace(/\s+/g, " ").trim();
       if (name.length < 2) { err.textContent = "Ingresa un nombre de al menos 2 caracteres."; return; }
       btn.disabled = true;
       btn.textContent = "Guardando...";
-      await registerOnServer(name);
+      var result = await registerOnServer(name, false);
+      if (!result || !result.ok) {
+        btn.disabled = false;
+        btn.textContent = "Entrar al Juego";
+        err.textContent = (result && result.error) || "Ese nombre ya está en uso o no se pudo registrar.";
+        input.focus();
+        return;
+      }
       if (gateEl && gateEl.parentNode) gateEl.parentNode.removeChild(gateEl);
       gateEl = null;
-      showToast("¡Bienvenido, " + name + "!");
+      showToast(IS_PREVIEW ? ("Vista previa: " + name + " (solo local)") : ("¡Bienvenido, " + name + "!"));
     });
 
     form.appendChild(input);
@@ -11478,7 +11517,18 @@ react/cjs/react-jsx-runtime.production.js:
     }
 
     if (!st.ok || !st.data) {
-      statusMsg.textContent = "No se pudo consultar el estado del panel de admin.";
+      buildAdminHeader(card, "Panel de Administrador");
+      var errP = document.createElement("p");
+      errP.style.cssText = "margin:0 0 12px;font-size:12px;color:#fca5a5;line-height:1.45;";
+      if (st.isHtml) {
+        errP.textContent = "Esta URL está sirviendo el modo estático sin servidor de cuentas. Abre la app publicada/servidor actualizado para usar el panel de admin.";
+      } else {
+        errP.textContent = "No se pudo consultar el estado del panel de admin (HTTP " + st.status + "). Recarga la página o intenta de nuevo.";
+      }
+      var retryB = document.createElement("button");
+      retryB.type = "button"; retryB.className = "mf-acc-btn-sec"; retryB.textContent = "Reintentar";
+      retryB.addEventListener("click", openAdminPanel);
+      card.appendChild(errP); card.appendChild(retryB);
       return;
     }
 
@@ -11757,7 +11807,7 @@ react/cjs/react-jsx-runtime.production.js:
     account = loadLocalAccount();
     if (account) {
       updateBadge();
-      registerOnServer(account.name);
+      if (!IS_PREVIEW) registerOnServer(account.name, true);
     } else {
       var prompted = false;
       var promptOnce = function(){

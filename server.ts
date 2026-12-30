@@ -183,7 +183,13 @@ async function createApp() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '64kb' }));
 
-  // Player accounts (name-only, no email needed)
+  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
+
+  // Player accounts (name-only, no email needed, strictly unique names)
   app.post('/api/accounts/register', (req: Request, res: Response) => {
     const name = sanitizeName(req.body?.name);
     if (name.length < 2) {
@@ -197,21 +203,21 @@ async function createApp() {
     let account: PlayerAccount | null = existingId && store.accounts[existingId] ? store.accounts[existingId] : null;
     if (account) {
       const clash = findAccountByName(name);
-      if (!clash || clash.id === account.id) {
-        account.name = name;
-        account.nameLower = name.toLowerCase();
-        account.updatedAt = now;
-        saveStore();
+      if (clash && clash.id !== account.id) {
+        res.status(409).json({ ok: false, error: 'Ese nombre ya está en uso. Elige otro nombre.' });
+        return;
       }
+      account.name = name;
+      account.nameLower = name.toLowerCase();
+      account.updatedAt = now;
+      saveStore();
       res.json({ ok: true, account, totalAccounts: Object.keys(store.accounts).length });
       return;
     }
 
-    account = findAccountByName(name);
-    if (account) {
-      account.updatedAt = now;
-      saveStore();
-      res.json({ ok: true, account, reused: true, totalAccounts: Object.keys(store.accounts).length });
+    const existingName = findAccountByName(name);
+    if (existingName) {
+      res.status(409).json({ ok: false, error: 'Ese nombre ya está en uso. Elige otro nombre.' });
       return;
     }
 
@@ -376,6 +382,20 @@ async function createApp() {
     acc.updatedAt = now;
     saveStore();
     res.json({ ok: true, account: acc, previousCoins: prev, delta: acc.coins - prev });
+  });
+
+  // Never return HTML index.html for unknown /api/* requests
+  app.all('/api/*', (_req: Request, res: Response) => {
+    res.status(404).json({ ok: false, error: 'Ruta de API no encontrada.' });
+  });
+
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api')) {
+      console.warn('[MF API error]', err);
+      res.status(500).json({ ok: false, error: 'Error interno del servidor.' });
+      return;
+    }
+    next(err);
   });
 
   const isProd = process.env.NODE_ENV === 'production';
