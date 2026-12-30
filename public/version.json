@@ -1,7 +1,7 @@
 {
-  "version": "1.0.3",
+  "version": "1.0.4",
   "channel": "stable",
-  "releasedAt": "2026-12-27",
+  "releasedAt": "2026-12-30",
   "manifestUrl": "./manifest-files.json",
   "updateSource": {
     "mode": "remote",
@@ -9,12 +9,19 @@
     "url": "https://marvel-fighters.github.io/Marvel-Fighters/release"
   },
   "notes": [
-    "Actualización de prueba v1.0.3 para verificar el sistema de actualización automática desde GitHub Pages",
-    "Nuevo aviso automático «¿Quieres actualizar?» con botones «Más tarde» y «Actualizar Ahora»",
-    "Corrección del enlace de actualizaciones hacia marvel-fighters.github.io/Marvel-Fighters/release",
-    "Arreglo de la caché temporal del Service Worker para aplicar actualizaciones en un solo clic"
+    "Corrección de personajes que mostraban el diseño de Hawkeye en lugar del propio y del jefe de la Yakuza",
+    "Cinemáticas de Endgame (Capítulos 1 y 2) actualizadas con Benatar, Capitana Marvel fuera de la nave, Tony y Steve, brazo/decapitación de Thanos y escenas completas del Cap. 2",
+    "Actualización de caché del Service Worker (v3) y cabeceras sin caché para que la página siempre cargue la versión más reciente"
   ],
   "changelog": [
+    {
+      "version": "1.0.4",
+      "notes": [
+        "Corrección de personajes que mostraban el diseño de Hawkeye en lugar del propio y del jefe de la Yakuza",
+        "Cinemáticas de Endgame (Capítulos 1 y 2) actualizadas con Benatar, Capitana Marvel fuera de la nave, Tony y Steve, brazo/decapitación de Thanos y escenas completas del Cap. 2",
+        "Actualización de caché del Service Worker (v3) y cabeceras sin caché para que la página siempre cargue la versión más reciente"
+      ]
+    },
     {
       "version": "1.0.3",
       "notes": [

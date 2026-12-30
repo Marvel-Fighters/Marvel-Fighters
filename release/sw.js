@@ -1,7 +1,7 @@
-// sw-version: 1.0.3
-const MF_ACTIVE_CACHE = "mf-active-cache-v2";
-const MF_STAGING_CACHE = "mf-staging-cache-v2";
-const MF_ROLLBACK_CACHE = "mf-rollback-cache-v2";
+// sw-version: 1.0.4
+const MF_ACTIVE_CACHE = "mf-active-cache-v3";
+const MF_STAGING_CACHE = "mf-staging-cache-v3";
+const MF_ROLLBACK_CACHE = "mf-rollback-cache-v3";
 
 function isPrivatePreviewHost() {
   try {
