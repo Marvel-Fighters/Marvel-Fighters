@@ -412,9 +412,16 @@ async function createApp() {
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
+    const devIndexPath = path.join(__dirname, 'index.html');
+    app.get(['/', '/index.html'], (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.sendFile(devIndexPath);
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: process.env.DISABLE_HMR !== 'true' },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);
